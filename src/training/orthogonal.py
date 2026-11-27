@@ -26,9 +26,17 @@ class OrthoRegularizer:
     differentiable orthogonality penalties against active task A matrices.
     """
 
-    def __init__(self, lambda_orth: float = 0.5, lambda_l2: float = 0.0):
+    def __init__(
+        self,
+        lambda_orth: float = 0.5,
+        lambda_l2: float = 0.0,
+        ortho_norm: str = "l1",
+    ):
         self.lambda_orth = float(lambda_orth)
         self.lambda_l2 = float(lambda_l2)
+        # "l1": sum|A_t A_j^T|  (matches official cmnfriend/O-LoRA code)
+        # "fro_sq": sum (A_t A_j^T)^2  (squared Frobenius, as written in the O-LoRA paper)
+        self.ortho_norm = str(ortho_norm).lower()
         self.past_A_matrices: list[dict[str, torch.Tensor]] = []
 
     def register_task(self, lora_matrices: dict[str, dict[str, Any]]) -> None:
@@ -67,7 +75,10 @@ class OrthoRegularizer:
                     if layer_name in past_A_dict:
                         A_past = past_A_dict[layer_name].to(device=device, dtype=torch.float32)
                         overlap = A_curr @ A_past.T  # (r, r)
-                        ortho_sum = ortho_sum + torch.sum(overlap * overlap)
+                        if self.ortho_norm == "fro_sq":
+                            ortho_sum = ortho_sum + torch.sum(overlap * overlap)
+                        else:  # "l1" (official O-LoRA)
+                            ortho_sum = ortho_sum + torch.sum(torch.abs(overlap))
             total = total + self.lambda_orth * ortho_sum
 
         if self.lambda_l2 > 0.0:

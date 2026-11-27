@@ -32,6 +32,7 @@ python scripts/run_phase3_intervention.py --config configs/phase3_intervention.y
 - [docs/EXPERIMENT_MATHEMATICS.md](docs/EXPERIMENT_MATHEMATICS.md) — Complete mathematical specification (thin QR+SVD, O-LoRA, Rényi-2 SCI regularizer, subspace geometry, CKA, CL metrics)
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Module map and API reference
 - [docs/EXPERIMENT_GUIDE.md](docs/EXPERIMENT_GUIDE.md) — Step-by-step Kaggle T4 execution guide
+- [docs/EXPERIMENTAL_SETUP_AND_DESIGN.md](docs/EXPERIMENTAL_SETUP_AND_DESIGN.md) — Experimental setup + every deliberate design choice (prompt/label/scoring convention, L1 orthogonality, controls) with rationale and Phase-1 validity notes
 
 ## Project Structure
 

@@ -25,7 +25,7 @@ from torch.utils.data import DataLoader
 from transformers import get_linear_schedule_with_warmup
 
 from src.analysis.cka import linear_cka
-from src.data.benchmark import CLBenchmark
+from src.data.benchmark import CLBenchmark, normalize_answer
 from src.models.lora_model import get_lora_config
 from src.models.lora_utils import (
     extract_lora_matrices,
@@ -125,6 +125,7 @@ class CLTrainer:
         self.ortho_reg = OrthoRegularizer(
             lambda_orth=float(method_cfg.get("lambda_orth", 0.5)),
             lambda_l2=float(method_cfg.get("lambda_l2", 0.0)),
+            ortho_norm=str(method_cfg.get("ortho_norm", "l1")),
         )
         self.orthogonal_init = bool(method_cfg.get("orthogonal_init", False))
 
@@ -454,7 +455,7 @@ class CLTrainer:
             targets = self.tokenizer.batch_decode(labels, skip_special_tokens=True)
 
             for pred, target in zip(preds, targets):
-                if pred.strip().lower() == target.strip().lower():
+                if normalize_answer(pred) == normalize_answer(target):
                     correct += 1
                 total += 1
 

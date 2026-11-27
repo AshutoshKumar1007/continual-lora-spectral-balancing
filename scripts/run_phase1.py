@@ -40,6 +40,7 @@ def _build_method_dict(config: dict, method: str) -> dict:
         "name": method,
         "lambda_orth": float(ortho.get("lambda_orth", 0.5)) if ortho.get("enabled", method == "olora") else 0.0,
         "lambda_l2": float(ortho.get("lambda_l2", 0.0)),
+        "ortho_norm": str(ortho.get("ortho_norm", "l1")),
         "orthogonal_init": bool(ortho.get("orthogonal_init", False)),
     }
 

@@ -26,6 +26,14 @@ logger = logging.getLogger(__name__)
 
 
 # ── Task registry (16 NLP tasks) ───────────────────────────────────
+# Prompt convention follows the official O-LoRA repo (cmnfriend/O-LoRA):
+#   <instruction>\nOptions: <comma-separated label surface forms>\n<input block>\nAnswer:
+# Labels are natural, spaced, punctuation-light surface forms (no CamelCase, no
+# "&"/"/" tokens) taken from O-LoRA's labels.json so that (a) a ~800M T5 can
+# reproduce them exactly, (b) the explicit Option list constrains the output set
+# and gives vanilla (non-instruction-tuned) T5 a meaningful zero-shot/FWT signal,
+# and (c) label-format drift does not get mis-scored as semantic forgetting.
+# HF label index order is preserved exactly — only the surface strings changed.
 TASK_REGISTRY: dict[str, dict[str, Any]] = {
     # ── Standard CL tasks ──
     "ag_news": {
@@ -35,8 +43,8 @@ TASK_REGISTRY: dict[str, dict[str, Any]] = {
         "eval_split": "test",
         "text_col": "text",
         "label_col": "label",
-        "label_names": ["World", "Sports", "Business", "Sci/Tech"],
-        "prompt": "classify news: {text}",
+        "label_names": ["World", "Sports", "Business", "Science or Technology"],
+        "instruction": "What is the topic of this news article?",
     },
     "amazon": {
         "hf_dataset": "amazon_polarity",
@@ -46,7 +54,7 @@ TASK_REGISTRY: dict[str, dict[str, Any]] = {
         "text_col": "content",
         "label_col": "label",
         "label_names": ["Negative", "Positive"],
-        "prompt": "classify sentiment: {text}",
+        "instruction": "What is the sentiment of this product review?",
     },
     "yelp": {
         "hf_dataset": "yelp_polarity",
@@ -56,7 +64,7 @@ TASK_REGISTRY: dict[str, dict[str, Any]] = {
         "text_col": "text",
         "label_col": "label",
         "label_names": ["Negative", "Positive"],
-        "prompt": "classify sentiment: {text}",
+        "instruction": "What is the sentiment of this review?",
     },
     "dbpedia": {
         "hf_dataset": "fancyzhx/dbpedia_14",
@@ -66,12 +74,12 @@ TASK_REGISTRY: dict[str, dict[str, Any]] = {
         "text_col": "content",
         "label_col": "label",
         "label_names": [
-            "Company", "EducationalInstitution", "Artist", "Athlete",
-            "OfficeHolder", "MeanOfTransportation", "Building",
-            "NaturalPlace", "Village", "Animal", "Plant", "Album",
-            "Film", "WrittenWork",
+            "Company", "Educational Institution", "Artist", "Athlete",
+            "Office Holder", "Mean of Transportation", "Building",
+            "Natural Place", "Village", "Animal", "Plant", "Album",
+            "Film", "Written Work",
         ],
-        "prompt": "classify topic: {text}",
+        "instruction": "What category does this article describe?",
     },
     "yahoo": {
         "hf_dataset": "yahoo_answers_topics",
@@ -80,14 +88,15 @@ TASK_REGISTRY: dict[str, dict[str, Any]] = {
         "eval_split": "test",
         "text_col": "question_title",
         "text_col_secondary": "question_content",
+        "pair_names": ["Title", "Details"],
         "label_col": "topic",
         "label_names": [
-            "Society & Culture", "Science & Mathematics", "Health",
-            "Education & Reference", "Computers & Internet", "Sports",
-            "Business & Finance", "Entertainment & Music",
-            "Family & Relationships", "Politics & Government",
+            "Society or Culture", "Science or Mathematics", "Health",
+            "Education or Reference", "Computers or Internet", "Sports",
+            "Business or Finance", "Entertainment or Music",
+            "Family or Relationships", "Politics or Government",
         ],
-        "prompt_pair": "classify question: {text1} {text2}",
+        "instruction": "What is the topic of this question?",
     },
     # ── GLUE subset ──
     "sst2": {
@@ -98,7 +107,7 @@ TASK_REGISTRY: dict[str, dict[str, Any]] = {
         "text_col": "sentence",
         "label_col": "label",
         "label_names": ["Negative", "Positive"],
-        "prompt": "classify sentiment: {text}",
+        "instruction": "What is the sentiment of this sentence?",
     },
     "mnli": {
         "hf_dataset": "glue",
@@ -107,9 +116,10 @@ TASK_REGISTRY: dict[str, dict[str, Any]] = {
         "eval_split": "validation_matched",
         "text_col": "premise",
         "text_col_secondary": "hypothesis",
+        "pair_names": ["Premise", "Hypothesis"],
         "label_col": "label",
         "label_names": ["Entailment", "Neutral", "Contradiction"],
-        "prompt_pair": "classify entailment: premise: {text1} hypothesis: {text2}",
+        "instruction": "Does the premise entail the hypothesis?",
     },
     "qnli": {
         "hf_dataset": "glue",
@@ -118,9 +128,10 @@ TASK_REGISTRY: dict[str, dict[str, Any]] = {
         "eval_split": "validation",
         "text_col": "question",
         "text_col_secondary": "sentence",
+        "pair_names": ["Question", "Sentence"],
         "label_col": "label",
-        "label_names": ["Entailment", "Not-entailment"],
-        "prompt_pair": "classify: question: {text1} sentence: {text2}",
+        "label_names": ["Entailment", "Not entailment"],
+        "instruction": "Does the sentence contain the answer to the question?",
     },
     "qqp": {
         "hf_dataset": "glue",
@@ -129,9 +140,10 @@ TASK_REGISTRY: dict[str, dict[str, Any]] = {
         "eval_split": "validation",
         "text_col": "question1",
         "text_col_secondary": "question2",
+        "pair_names": ["Question 1", "Question 2"],
         "label_col": "label",
-        "label_names": ["Not-duplicate", "Duplicate"],
-        "prompt_pair": "classify duplicate: q1: {text1} q2: {text2}",
+        "label_names": ["Not duplicate", "Duplicate"],
+        "instruction": "Are these two questions asking the same thing?",
     },
     "mrpc": {
         "hf_dataset": "glue",
@@ -140,9 +152,10 @@ TASK_REGISTRY: dict[str, dict[str, Any]] = {
         "eval_split": "validation",
         "text_col": "sentence1",
         "text_col_secondary": "sentence2",
+        "pair_names": ["Sentence 1", "Sentence 2"],
         "label_col": "label",
-        "label_names": ["Not-equivalent", "Equivalent"],
-        "prompt_pair": "classify paraphrase: s1: {text1} s2: {text2}",
+        "label_names": ["Not equivalent", "Equivalent"],
+        "instruction": "Are these two sentences semantically equivalent?",
     },
     "cola": {
         "hf_dataset": "glue",
@@ -152,7 +165,7 @@ TASK_REGISTRY: dict[str, dict[str, Any]] = {
         "text_col": "sentence",
         "label_col": "label",
         "label_names": ["Unacceptable", "Acceptable"],
-        "prompt": "classify acceptability: {text}",
+        "instruction": "Is this sentence grammatically acceptable?",
     },
     "rte": {
         "hf_dataset": "glue",
@@ -161,9 +174,10 @@ TASK_REGISTRY: dict[str, dict[str, Any]] = {
         "eval_split": "validation",
         "text_col": "sentence1",
         "text_col_secondary": "sentence2",
+        "pair_names": ["Sentence 1", "Sentence 2"],
         "label_col": "label",
-        "label_names": ["Entailment", "Not-entailment"],
-        "prompt_pair": "classify entailment: s1: {text1} s2: {text2}",
+        "label_names": ["Entailment", "Not entailment"],
+        "instruction": "Does the first sentence entail the second?",
     },
     # ── SuperGLUE subset ──
     "boolq": {
@@ -173,9 +187,10 @@ TASK_REGISTRY: dict[str, dict[str, Any]] = {
         "eval_split": "validation",
         "text_col": "question",
         "text_col_secondary": "passage",
+        "pair_names": ["Question", "Passage"],
         "label_col": "label",
         "label_names": ["False", "True"],
-        "prompt_pair": "classify boolean: question: {text1} passage: {text2}",
+        "instruction": "Based on the passage, is the answer to the question true?",
     },
     "cb": {
         "hf_dataset": "super_glue",
@@ -184,9 +199,10 @@ TASK_REGISTRY: dict[str, dict[str, Any]] = {
         "eval_split": "validation",
         "text_col": "premise",
         "text_col_secondary": "hypothesis",
+        "pair_names": ["Premise", "Hypothesis"],
         "label_col": "label",
         "label_names": ["Entailment", "Contradiction", "Neutral"],
-        "prompt_pair": "classify: premise: {text1} hypothesis: {text2}",
+        "instruction": "What is the logical relationship from the premise to the hypothesis?",
     },
     "wic": {
         "hf_dataset": "super_glue",
@@ -195,9 +211,10 @@ TASK_REGISTRY: dict[str, dict[str, Any]] = {
         "eval_split": "validation",
         "text_col": "sentence1",
         "text_col_secondary": "sentence2",
+        "pair_names": ["Sentence 1", "Sentence 2"],
         "label_col": "label",
         "label_names": ["False", "True"],
-        "prompt_pair": "word sense: s1: {text1} s2: {text2}",
+        "instruction": "Is the target word used with the same meaning in both sentences?",
     },
     # ── IMDB ──
     "imdb": {
@@ -208,21 +225,49 @@ TASK_REGISTRY: dict[str, dict[str, Any]] = {
         "text_col": "text",
         "label_col": "label",
         "label_names": ["Negative", "Positive"],
-        "prompt": "classify review: {text}",
+        "instruction": "What is the sentiment of this movie review?",
     },
 }
 
 
+import re as _re
+import string as _string
+
+_PUNCT_RE = _re.compile(r"[%s]" % _re.escape(_string.punctuation))
+
+
+def normalize_answer(text: str) -> str:
+    """
+    O-LoRA-style answer normalization for exact-match scoring: lowercase, replace
+    every punctuation char with a space, then collapse whitespace. Applied
+    identically to prediction and gold so minor surface variation (trailing period,
+    spacing around punctuation, case) is not mis-scored as forgetting.
+    """
+    text = (text or "").lower().strip()
+    text = _PUNCT_RE.sub(" ", text)
+    return " ".join(text.split())
+
+
 def format_task_example(task_name: str, example: dict[str, Any]) -> tuple[str, str]:
-    """Format a raw dataset record into (input_text, target_text)."""
+    """
+    Format a raw dataset record into (input_text, target_text) using the O-LoRA
+    convention:  <instruction>\nOptions: <labels>\n<input block>\nAnswer:
+
+    The instruction + Option list come BEFORE the (possibly long, truncatable)
+    input block so that the valid label set always survives `max_length` truncation.
+    """
     info = TASK_REGISTRY[task_name]
+    options = ", ".join(info["label_names"])
+
     if "text_col_secondary" in info:
         t1 = example.get(info["text_col"]) or ""
         t2 = example.get(info["text_col_secondary"]) or ""
-        input_text = info["prompt_pair"].format(text1=t1, text2=t2).strip()
+        n1, n2 = info.get("pair_names", ["Sentence 1", "Sentence 2"])
+        block = f"{n1}: {t1}\n{n2}: {t2}"
     else:
-        t = example.get(info["text_col"]) or ""
-        input_text = info["prompt"].format(text=t).strip()
+        block = example.get(info["text_col"]) or ""
+
+    input_text = f"{info['instruction']}\nOptions: {options}\n{block}\nAnswer:"
 
     label_idx = int(example[info["label_col"]])
     target_text = info["label_names"][label_idx]
@@ -358,7 +403,8 @@ def load_task_dataset(
         def _tokenize_causal(examples):
             input_ids_list, attn_list, labels_list = [], [], []
             for inp, tgt in zip(examples["input_text"], examples["target_text"]):
-                prompt = f"{inp}\nAnswer: "
+                # input_text already ends with "...\nAnswer:"; just add the trailing space
+                prompt = f"{inp} "
                 if split_type == "train":
                     p_ids = tokenizer(prompt, add_special_tokens=True)["input_ids"]
                     full_ids = tokenizer(

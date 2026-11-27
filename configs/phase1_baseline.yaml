@@ -43,6 +43,7 @@ method_configs:
       enabled: true
       lambda_orth: 0.5               # O-LoRA orthogonality loss weight
       lambda_l2: 0.0                 # optional L2 decay on active adapter
+      ortho_norm: "l1"               # "l1" = sum|A_t A_j^T| (official O-LoRA code); "fro_sq" = squared Frobenius (paper)
       orthogonal_init: false         # optional orthogonal initialization of A_t
     spectral_balance:
       enabled: false
