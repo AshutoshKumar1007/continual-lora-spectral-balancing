@@ -1,0 +1,27 @@
+# Core
+torch>=2.0.0
+transformers>=4.35.0
+peft>=0.7.0
+datasets>=2.19.0,<3.0.0   # pinned: datasets>=4.0 removed the trust_remote_code kwarg / script loading
+accelerate>=0.24.0
+
+# Quantization (Phase 4 LLaMA QLoRA)
+bitsandbytes>=0.41.0
+
+# Analysis
+numpy>=1.24.0
+scipy>=1.10.0
+scikit-learn>=1.3.0
+
+# Visualization
+matplotlib>=3.7.0
+seaborn>=0.12.0
+
+# Config
+pyyaml>=6.0
+
+# Testing
+pytest>=7.4.0
+
+# Logging (optional)
+# wandb>=0.15.0

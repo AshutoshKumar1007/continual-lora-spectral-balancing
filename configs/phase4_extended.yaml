@@ -1,0 +1,75 @@
+# =============================================================================
+# phase4_extended.yaml — Phase 4: Extended validation
+# Inherits: base.yaml
+#
+# 1. 15-task benchmark with best Phase 3 config + baselines
+# 2. (Optional) LLaMA-2-7B QLoRA validation on 4-task benchmark
+# =============================================================================
+
+defaults: [base]
+
+phase: 4
+phase_name: "extended_evaluation"
+
+benchmark:
+  name: "large_15task"
+
+method_configs:
+  seqft:
+    orthogonal:
+      enabled: false
+    spectral_balance:
+      enabled: false
+      mode: "none"
+
+  olora:
+    orthogonal:
+      enabled: true
+      lambda_orth: 0.5
+    spectral_balance:
+      enabled: false
+      mode: "none"
+
+  olora_balanced_best:
+    orthogonal:
+      enabled: true
+      lambda_orth: 0.5
+    spectral_balance:
+      enabled: true
+      mode: "auto_from_phase3"
+
+run_matrix:
+  methods: ["seqft", "olora", "olora_balanced_best"]
+  orders: [0, 1, 2]                  # indexes into task_orders["large_15task"]
+  seeds: [42]
+
+# Optional LLaMA-2-7B QLoRA configuration
+llama_extension:
+  enabled: false
+  model:
+    name: "meta-llama/Llama-2-7b-hf"
+    type: "causal"
+    dtype: "float16"
+    max_length: 256
+    gradient_checkpointing: true
+    quantization:
+      enabled: true
+      bits: 4
+      quant_type: "nf4"
+      double_quant: true
+  lora:
+    r: 8
+    alpha: 32
+    dropout: 0.05
+    target_modules: ["q_proj", "v_proj"]
+  training:
+    batch_size: 4
+    gradient_accumulation_steps: 4
+    fp16: true
+
+output:
+  results_dir: "experiments/phase4_extended"
+
+spectral:
+  extract_after_task: true
+  save_dir: "results/spectral_data/phase4"

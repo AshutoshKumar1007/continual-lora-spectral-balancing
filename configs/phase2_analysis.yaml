@@ -1,0 +1,77 @@
+# =============================================================================
+# phase2_analysis.yaml — Phase 2: Diagnostic spectral analysis (CPU only)
+# Inherits: base.yaml
+#
+# Reads Phase 1 spectral snapshots + accuracy matrices and evaluates:
+#   H1: Spectral imbalance vs pairwise/total forgetting
+#   H2: Cross-task subspace overlap (input V & output U) vs pairwise interference
+#   H3: Layer-wise spectral & representation vulnerability
+# =============================================================================
+
+defaults: [base]
+
+phase: 2
+phase_name: "diagnostic_analysis"
+
+input:
+  phase1_dir: "experiments/phase1_diagnostic"
+  output_dir: "experiments/phase2_analysis"
+  figures_dir: "results/figures/phase2"
+  tables_dir: "results/tables/phase2"
+
+analyses:
+  spectral_imbalance:
+    enabled: true
+    metrics:
+      - "sir"                        # sigma_1 / sigma_r (with rank-collapse safeguard)
+      - "spectral_entropy"           # H = -sum p_i log p_i, p_i = sigma_i^2 / sum sigma_j^2
+      - "effective_rank"             # exp(H)
+      - "sci"                        # Rényi-2 Spectral Concentration Index = sum p_i^2 in [1/r, 1]
+      - "effective_rank_r2"          # 1 / SCI
+      - "top_k_energy"               # energy concentration in top-k singular modes
+    top_k_values: [1, 2, 3]
+
+  spectral_overlap:
+    enabled: true
+    metrics:
+      - "subspace_overlap_U"         # ||U_s^T U_t||_F^2 / r (output space)
+      - "subspace_overlap_V"         # ||V_s^T V_t||_F^2 / r (input space)
+      - "top1_alignment"             # (u_1^T u_1)^2 and (v_1^T v_1)^2
+      - "grassmann_distance"
+      - "principal_angles"
+    compare: "all_pairs"
+
+  forgetting_correlation:
+    enabled: true
+    # Pairwise interference F_{j->t} = a_{t-1,j} - a_{t,j} pooled across runs/orders/seeds
+    x_metrics:
+      - "spectral_entropy"
+      - "sci"
+      - "effective_rank"
+      - "top1_energy"
+      - "sir"
+      - "overlap_V"
+      - "overlap_U"
+      - "top1_overlap_V"
+      - "top1_overlap_U"
+    y_metrics: ["pairwise_forgetting", "per_task_forgetting"]
+    test: "spearman"
+    significance_level: 0.05
+
+  layer_vulnerability:
+    enabled: true
+    # Score layers by combined spectral concentration (SCI / low entropy) + cross-task overlap + CKA drift
+    score_metric: "composite"
+
+visualization:
+  output_dir: "results/figures/phase2"
+  format: "pdf"
+  also_png: true
+  dpi: 300
+  figsize_single: [6, 4]
+  figsize_double: [12, 4]
+
+tables:
+  output_dir: "results/tables/phase2"
+  format: "latex"
+  also_csv: true

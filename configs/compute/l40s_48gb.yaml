@@ -1,0 +1,26 @@
+# =============================================================================
+# configs/compute/l40s_48gb.yaml — Hardware overlay for NVIDIA L40S (48 GB VRAM)
+# Ada Lovelace (sm_89): native fast bfloat16 & TF32, large batch sizes, full scale
+# Usage: python scripts/run_phase1.py --compute configs/compute/l40s_48gb.yaml
+# =============================================================================
+
+compute:
+  device: "auto"                    # "auto" | "cuda" | "cuda:0" | "cpu"
+  num_workers: 4
+  pin_memory: true
+  allow_tf32: true
+
+model:
+  dtype: "bfloat16"                 # native Ada Lovelace bf16 (no T5 overflow/NaN!)
+  gradient_checkpointing: false     # 48 GB VRAM easily holds activations without recompute
+
+training:
+  batch_size: 32                    # fast throughput on 48 GB VRAM
+  eval_batch_size: 64
+  gradient_accumulation_steps: 1    # effective batch = 32 (adjust to 1 or 2 as needed)
+  num_epochs: 5                     # full standard epoch budget
+  fp16: false
+
+benchmark:
+  samples_per_task: 5000            # full standard CL budget
+  eval_samples_per_task: 1000

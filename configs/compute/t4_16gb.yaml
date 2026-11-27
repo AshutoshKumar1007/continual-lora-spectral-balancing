@@ -1,0 +1,26 @@
+# =============================================================================
+# configs/compute/t4_16gb.yaml — Hardware overlay for Kaggle / Colab T4 (16 GB)
+# Turing (sm_75): no native bf16 tensor cores; uses float32 + checkpointing
+# Usage: python scripts/run_phase1.py --compute configs/compute/t4_16gb.yaml
+# =============================================================================
+
+compute:
+  device: "auto"
+  num_workers: 2
+  pin_memory: true
+  allow_tf32: false
+
+model:
+  dtype: "float32"                  # avoids T5 fp16 NaNs on Turing GPUs
+  gradient_checkpointing: true      # fits 16 GB VRAM comfortably
+
+training:
+  batch_size: 8
+  eval_batch_size: 16
+  gradient_accumulation_steps: 2    # effective batch = 16
+  num_epochs: 3
+  fp16: false
+
+benchmark:
+  samples_per_task: 2000
+  eval_samples_per_task: 500

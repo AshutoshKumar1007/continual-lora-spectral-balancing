@@ -1,0 +1,135 @@
+# =============================================================================
+# base.yaml — Shared defaults for all experiments
+# Every phase config inherits from this via `defaults: [base]`
+# =============================================================================
+
+project:
+  name: "spectral-forgetting-nlp"
+  output_dir: "results"
+  seed: 42
+  seeds: [42, 123, 456]            # 3 seeds for statistical robustness
+
+# ---------------------------------------------------------------------------
+# Compute / Hardware (override via --compute configs/compute/<profile>.yaml)
+# ---------------------------------------------------------------------------
+compute:
+  device: "auto"                    # "auto" | "cuda" | "cuda:0" | "cpu"
+  num_workers: 2                    # DataLoader workers
+  pin_memory: true                  # pinned host memory for CUDA transfers
+  allow_tf32: true                  # TF32 acceleration on Ampere/Ada+ GPUs
+
+# ---------------------------------------------------------------------------
+# Model
+# ---------------------------------------------------------------------------
+model:
+  name: "google/t5-large"           # 770M params, standard for NLP CL
+  type: "seq2seq"                   # seq2seq | causal
+  dtype: "float32"                  # float32 | bfloat16 (recommended on L40S/A100) | float16
+  max_length: 256                   # input sequence length
+  gradient_checkpointing: true      # memory-compute trade-off controlled by compute overlay
+
+# ---------------------------------------------------------------------------
+# LoRA
+# ---------------------------------------------------------------------------
+lora:
+  r: 8                              # LoRA rank r (standard across the literature)
+  alpha: 32                         # scaling factor (alpha/r = 4)
+  dropout: 0.05
+  target_modules: ["q", "v"]        # query and value projections
+  bias: "none"
+  track_modules: ["q", "v"]         # modules to SVD-analyze
+
+# ---------------------------------------------------------------------------
+# Training
+# ---------------------------------------------------------------------------
+training:
+  batch_size: 8                     # per-device train batch size
+  eval_batch_size: 16               # per-device eval batch size
+  gradient_accumulation_steps: 2    # effective batch = 16
+  learning_rate: 3.0e-4
+  weight_decay: 0.01
+  num_epochs: 3                     # epochs per task (override via compute overlay)
+  warmup_ratio: 0.06
+  lr_scheduler: "linear"
+  max_grad_norm: 1.0
+  eval_steps: 100
+  eval_max_new_tokens: 16           # enough for multi-subword class labels (e.g. EducationalInstitution)
+  save_strategy: "epoch"
+  fp16: false                       # aligned with model.dtype=float32 (set true only for non-T5 fp16 runs)
+
+# ---------------------------------------------------------------------------
+# Benchmark
+# ---------------------------------------------------------------------------
+benchmark:
+  name: "standard_cl_4task"         # standard_cl_4task | standard_cl_5task | large_15task
+  tasks:
+    standard_cl_4task:
+      - "ag_news"
+      - "amazon"
+      - "dbpedia"
+      - "yahoo"
+    standard_cl_5task:              # O-LoRA's 5-task Standard CL Benchmark (incl. Yelp)
+      - "ag_news"
+      - "amazon"
+      - "yelp"
+      - "dbpedia"
+      - "yahoo"
+    large_15task:
+      - "ag_news"
+      - "amazon"
+      - "dbpedia"
+      - "yahoo"
+      - "mnli"
+      - "qqp"
+      - "rte"
+      - "sst2"
+      - "mrpc"
+      - "cola"
+      - "qnli"
+      - "boolq"
+      - "cb"
+      - "wic"
+      - "imdb"
+  samples_per_task: 2000            # stratified training samples per task
+  eval_samples_per_task: 500        # stratified eval samples per task (from held-out test/val split)
+  stratified_sampling: true
+  eval_seed: 42                     # FIXED across all runs/seeds so the held-out eval set is identical
+  task_orders:
+    standard_cl_4task:
+      order_1: [0, 1, 2, 3]         # AG -> Amazon -> DBpedia -> Yahoo
+      order_2: [1, 3, 0, 2]         # Amazon -> Yahoo -> AG -> DBpedia
+      order_3: [2, 0, 3, 1]         # DBpedia -> AG -> Yahoo -> Amazon
+    standard_cl_5task:
+      order_1: [0, 1, 2, 3, 4]
+      order_2: [3, 1, 4, 0, 2]
+      order_3: [2, 4, 0, 3, 1]
+    large_15task:
+      order_4: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+      order_5: [3, 7, 0, 11, 4, 1, 13, 8, 2, 5, 14, 9, 6, 10, 12]
+      order_6: [12, 5, 2, 9, 14, 0, 8, 10, 3, 6, 1, 13, 7, 11, 4]
+
+# ---------------------------------------------------------------------------
+# Spectral extraction settings
+# ---------------------------------------------------------------------------
+spectral:
+  extract_after_task: true          # thin QR+SVD of all LoRA weights after each task
+  extract_during_training: false    # SVD mid-training (optional)
+  extract_frequency: 50
+  save_full_svd: true               # save thin rank-r U, S, Vh (~64 KB/layer)
+  save_dir: "results/spectral_data"
+
+# ---------------------------------------------------------------------------
+# CKA representation probe (lightweight held-out probe for drift diagnostics)
+# ---------------------------------------------------------------------------
+cka:
+  enabled: true
+  num_probe_samples: 128            # per-task fixed held-out probe batch
+
+# ---------------------------------------------------------------------------
+# Logging
+# ---------------------------------------------------------------------------
+logging:
+  level: "INFO"
+  log_dir: "logs"
+  use_wandb: false
+  wandb_project: "spectral-forgetting-nlp"

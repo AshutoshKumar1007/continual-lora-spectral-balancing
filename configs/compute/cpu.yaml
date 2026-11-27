@@ -1,0 +1,20 @@
+# =============================================================================
+# configs/compute/cpu.yaml — Hardware overlay for CPU-only debugging
+# =============================================================================
+
+compute:
+  device: "cpu"
+  num_workers: 0
+  pin_memory: false
+  allow_tf32: false
+
+model:
+  dtype: "float32"
+  gradient_checkpointing: false
+
+training:
+  batch_size: 4
+  eval_batch_size: 8
+  gradient_accumulation_steps: 1
+  num_epochs: 1
+  fp16: false

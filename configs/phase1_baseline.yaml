@@ -1,0 +1,70 @@
+# =============================================================================
+# phase1_baseline.yaml — Phase 1: Baseline reproduction + spectral extraction
+# Inherits: base.yaml
+#
+# Baselines:
+#   - zeroshot : zero-shot baseline (yields a_{0,j} for genuine FWT)
+#   - oracle   : independent per-task LoRA (yields plasticity vs forgetting gap)
+#   - seqft    : sequential LoRA fine-tuning (lower bound)
+#   - olora    : O-LoRA (frozen past adapters + orthogonality penalty)
+# =============================================================================
+
+defaults: [base]
+
+phase: 1
+phase_name: "baseline_reproduction"
+
+# Method hyperparameters keyed by method name
+method_configs:
+  zeroshot:
+    description: "Zero-shot pretrained baseline (no task adaptation)"
+    orthogonal:
+      enabled: false
+    spectral_balance:
+      enabled: false
+
+  oracle:
+    description: "Independent single-task LoRA upper bound (fresh adapter per task)"
+    orthogonal:
+      enabled: false
+    spectral_balance:
+      enabled: false
+
+  seqft:
+    description: "Sequential fine-tuning (single shared LoRA, no CL constraint)"
+    orthogonal:
+      enabled: false
+    spectral_balance:
+      enabled: false
+
+  olora:
+    description: "O-LoRA (Wang et al., EMNLP 2023): frozen past adapters + orthogonal reg"
+    orthogonal:
+      enabled: true
+      lambda_orth: 0.5               # O-LoRA orthogonality loss weight
+      lambda_l2: 0.0                 # optional L2 decay on active adapter
+      orthogonal_init: false         # optional orthogonal initialization of A_t
+    spectral_balance:
+      enabled: false
+
+# Run matrix (for main sequential comparison; zeroshot/oracle can be invoked via --method)
+run_matrix:
+  methods: ["seqft", "olora"]
+  orders: [0, 1, 2]
+  seeds: [42, 123, 456]
+
+spectral:
+  extract_after_task: true
+  extract_during_training: false
+  save_full_svd: true
+  save_dir: "results/spectral_data/phase1"
+
+evaluation:
+  eval_all_tasks_after_each: true
+  save_predictions: false
+  metrics: ["accuracy"]
+
+output:
+  results_dir: "experiments/phase1_diagnostic"
+  save_lora_weights: true
+  save_optimizer_state: false

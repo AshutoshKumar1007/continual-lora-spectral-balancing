@@ -1,0 +1,82 @@
+# =============================================================================
+# phase3_intervention.yaml — Phase 3: Spectral balancing intervention
+# Inherits: base.yaml
+#
+# 2x3 Factorial Design:
+#   Method    in {seqft, olora}
+#   Balancing in {none, spectral_reg, post_equalize}
+#   - spectral_reg  : Differentiable Rényi-2 Spectral Concentration Index (SCI) penalty
+#                     L_spec = lambda_spec * mean_l (SCI(B_l, A_l) - 1/r)
+#   - post_equalize : Discrete SVD singular-value equalization (at step/epoch/task boundary)
+# =============================================================================
+
+defaults: [base]
+
+phase: 3
+phase_name: "spectral_balancing_intervention"
+
+method_configs:
+  seqft:
+    orthogonal:
+      enabled: false
+    spectral_balance:
+      enabled: false
+      mode: "none"
+
+  olora:
+    orthogonal:
+      enabled: true
+      lambda_orth: 0.5
+    spectral_balance:
+      enabled: false
+      mode: "none"
+
+spectral_balance:
+  mode: "spectral_reg"               # none | spectral_reg | post_equalize
+  lambda_spec: 0.5                   # weight on SCI regularizer (for spectral_reg)
+  frequency: "epoch"                 # step | 10_steps | 50_steps | epoch | task (for post_equalize)
+  equalize_alpha: 1.0                # 1.0 = full equalization, <1.0 = soft blend toward uniform
+  preserve_norm: true
+  reset_optimizer_state: true        # reset AdamW moments on balanced params after discrete SVD step
+  target_layers: null                # null = all layers; or list of layer substrings/names
+
+ablations:
+  # Ablation 1: Balancing mechanism & regularization strength
+  mechanism:
+    modes: ["none", "spectral_reg", "post_equalize"]
+    lambda_spec_values: [0.1, 0.5, 1.0, 2.0]
+
+  # Ablation 2: Discrete equalization frequency (for post_equalize mode)
+  frequency:
+    values: ["step", "10_steps", "50_steps", "epoch", "task"]
+
+  # Ablation 3: Layer-selective balancing (uses canonical layer names from Phase 2)
+  layer_selection:
+    strategies:
+      - name: "all_layers"
+        layers: "all"
+      - name: "top3_vulnerable"
+        layers: "auto_from_phase2"
+        top_k: 3
+      - name: "top5_vulnerable"
+        layers: "auto_from_phase2"
+        top_k: 5
+      - name: "early_layers_only"
+        layers: ["block.0.", "block.1.", "block.2.", "block.3.", "block.4.", "block.5."]
+      - name: "late_layers_only"
+        layers: ["block.18.", "block.19.", "block.20.", "block.21.", "block.22.", "block.23."]
+
+run_matrix:
+  methods: ["seqft", "olora"]
+  balance_modes: ["none", "spectral_reg", "post_equalize"]
+  orders: [0, 1, 2]
+  seeds: [42, 123, 456]
+
+spectral:
+  extract_after_task: true
+  save_full_svd: true
+  save_dir: "results/spectral_data/phase3"
+
+output:
+  results_dir: "experiments/phase3_intervention"
+  save_lora_weights: true
