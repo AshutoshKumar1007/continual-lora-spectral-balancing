@@ -27,34 +27,46 @@ def setup_logging(
     console: bool = True,
 ) -> logging.Logger:
     """
-    Set up a logger that writes to both console and a per-run file.
+    Set up logging that writes to both console and a per-run file.
 
-    Returns the configured logger.
+    Configures `run_name`, `"src"`, and `"__main__"` loggers (clearing/closing
+    any prior run handlers first) so per-epoch and per-task logs from `src/`
+    modules stream live in stdout/tmux as well as `<run_name>.log` without
+    leaking file handles or duplicating lines across sequential runs.
     """
     log_dir = Path(log_dir) if log_dir else _LOG_DIR
     log_dir.mkdir(parents=True, exist_ok=True)
 
-    logger = logging.getLogger(run_name)
-    logger.setLevel(getattr(logging, level.upper()))
-    logger.handlers.clear()
-
+    log_level = getattr(logging, level.upper())
     fmt = logging.Formatter(
         "[%(asctime)s] %(levelname)-8s %(name)s — %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
     )
 
-    # File handler
-    fh = logging.FileHandler(log_dir / f"{run_name}.log")
+    handlers: list[logging.Handler] = []
+    fh = logging.FileHandler(log_dir / f"{run_name}.log", encoding="utf-8")
     fh.setFormatter(fmt)
-    logger.addHandler(fh)
+    handlers.append(fh)
 
-    # Console handler
     if console:
         ch = logging.StreamHandler(sys.stdout)
         ch.setFormatter(fmt)
-        logger.addHandler(ch)
+        handlers.append(ch)
 
-    return logger
+    for target_name in dict.fromkeys((run_name, "src", "__main__")):
+        target = logging.getLogger(target_name)
+        target.setLevel(log_level)
+        target.propagate = False
+        for old_h in list(target.handlers):
+            try:
+                old_h.close()
+            except Exception:
+                pass
+        target.handlers.clear()
+        for h in handlers:
+            target.addHandler(h)
+
+    return logging.getLogger(run_name)
 
 
 def dump_environment(path: str | Path) -> None:
