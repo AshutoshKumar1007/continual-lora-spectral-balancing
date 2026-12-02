@@ -1,13 +1,13 @@
 # Project Status
 
 **Spectral Anatomy of Forgetting in NLP Continual LoRA**
-*Last updated: 2026-11-26*
+*Last updated: 2026-12-03*
 
 ---
 
-## Overall Status: Core Code & Methodology Audited and Fixed · GPU Experiments Ready to Run
+## Overall Status: Core Code Audited & Verified · Phase 1 & 2 Complete on L40S · Phase 3 Ready
 
-Following a full codebase and methodology audit, all structural bugs, config schema mismatches, train/eval data leakage issues, T5 `fp16` precision hazards, O-LoRA multi-task mechanics, and rank-$r$ QR+SVD / spectral balancing math flaws have been resolved. CPU unit tests pass locally; PyTorch/GPU experiments remain to be executed on Kaggle T4.
+Following a full codebase and methodology audit, all structural bugs, config schema mismatches, train/eval data leakage issues, T5 `fp16` precision hazards, O-LoRA multi-task mechanics, and rank-$r$ QR+SVD / spectral balancing math flaws have been resolved. Phase 1 (36 runs across `zeroshot`, `oracle`, `seqft`, `olora`) and Phase 2 diagnostic analysis are complete on NVIDIA L40S (48 GB); Phase 3 (`seqft`/`olora` × `spectral_reg`/`post_equalize` + ablations) and Phase 4 scripts are ready for execution.
 
 ---
 
@@ -27,15 +27,14 @@ Following a full codebase and methodology audit, all structural bugs, config sch
 
 ## Test Verification Status
 
-- **Verified full PyTorch + PEFT + Transformers suite (`C:\Users\kumar\venvs\py312\Scripts\python.exe`):**
-  - `pytest tests/ -v`: **53 passed, 0 failed, 0 skipped** across [test_benchmark.py](file:///c:/Continual%20learning/spectral_forgetting/spectral-forgetting-nlp/tests/test_benchmark.py), [test_orthogonal.py](file:///c:/Continual%20learning/spectral_forgetting/spectral-forgetting-nlp/tests/test_orthogonal.py), [test_spectral.py](file:///c:/Continual%20learning/spectral_forgetting/spectral-forgetting-nlp/tests/test_spectral.py), and [test_pipeline_e2e.py](file:///c:/Continual%20learning/spectral_forgetting/spectral-forgetting-nlp/tests/test_pipeline_e2e.py) — including real `transformers.T5ForConditionalGeneration` + `peft.get_peft_model` O-LoRA + `SpectralRegularizer` + `Phase 2` analysis end-to-end.
+- **Verified full PyTorch + PEFT + Transformers test suite:**
+  - `pytest tests/ -v`: **57 passed, 0 failed, 0 skipped** across [test_benchmark.py](../tests/test_benchmark.py), [test_orthogonal.py](../tests/test_orthogonal.py), [test_spectral.py](../tests/test_spectral.py), and [test_pipeline_e2e.py](../tests/test_pipeline_e2e.py) — including real `transformers.T5ForConditionalGeneration` + `peft.get_peft_model` O-LoRA + `SpectralRegularizer`, `SeqFT` + `spectral_reg`/`post_equalize`, mixed-device `compute_diff_svd`, and Phase 2 analysis end-to-end.
 
 ---
 
-## Next Execution Milestones (On Kaggle T4)
+## Execution Roadmap (L40S 48 GB / Kaggle T4)
 
-1. **Pre-flight GPU verification:** Run `pytest tests/ -v` on Kaggle (all 4 test modules including PyTorch E2E tests), then run 1 order × 1 seed sanity checks (`zeroshot`, `oracle`, `seqft`, `olora`).
-2. **Phase 1:** Run baseline reproduction + spectral snapshot extraction across 3 orders × 3 seeds.
-3. **Phase 2:** Run CPU diagnostic pipeline (`scripts/run_phase2_analysis.py`) and inspect correlation tables & figures.
-4. **Phase 3:** Run 2×3 factorial (`{seqft, olora} × {none, spectral_reg, post_equalize}`) + mechanism/frequency/layer ablations.
-5. **Phase 4 (if Phase 1–3 confirm hypothesis):** Run 15-task (`large_15task`) and optional LLaMA-2 QLoRA validation.
+1. **Pre-flight & Phase 1 (Done on L40S):** Verified test suite + 36 baseline & spectral runs (`zeroshot`, `oracle`, `seqft`, `olora` × 3 orders × 3 seeds).
+2. **Phase 2 (Done):** Executed CPU diagnostic pipeline (`scripts/run_phase2_analysis.py`) + within-method spectral/overlap correlation and CKA checks.
+3. **Phase 3 (Ready via `scripts/run_stage3_l40s.sh`):** Run `{seqft, olora} × {spectral_reg, post_equalize}` factorial + `mechanism`/`frequency`/`layer_selection` ablations.
+4. **Phase 4 (Pending Phase 3):** Run 15-task (`large_15task`) and optional LLaMA-2 QLoRA validation via `scripts/run_phase4_extended.py`.
