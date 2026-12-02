@@ -15,6 +15,9 @@ Metrics:
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import numpy as np
 
 
@@ -95,3 +98,24 @@ def compute_pairwise_forgetting(acc_matrix: np.ndarray) -> np.ndarray:
 def average_accuracy_at_step(acc_matrix: np.ndarray, step: int) -> float:
     """AA after training on task `step` (0-indexed)."""
     return float(np.mean(acc_matrix[step, : step + 1]))
+
+
+def load_reference_accs(
+    reference_dir: str | Path | None,
+    order_idx: int,
+    seed: int,
+) -> tuple[np.ndarray | None, np.ndarray | None]:
+    """Load zeroshot and oracle diagonal accuracies for `(order_idx, seed)` if present."""
+    if not reference_dir:
+        return None, None
+    ref_root = Path(reference_dir)
+    baseline_accs, oracle_accs = None, None
+    zs_path = ref_root / f"zeroshot_order{order_idx}_seed{seed}" / "final_results.json"
+    if zs_path.exists():
+        with open(zs_path) as f:
+            baseline_accs = np.array(json.load(f)["acc_matrix"])[-1, :]
+    or_path = ref_root / f"oracle_order{order_idx}_seed{seed}" / "final_results.json"
+    if or_path.exists():
+        with open(or_path) as f:
+            oracle_accs = np.diag(np.array(json.load(f)["acc_matrix"]))
+    return baseline_accs, oracle_accs

@@ -188,8 +188,8 @@ def compute_diff_svd(
 
         if layer_name in prev_matrices:
             prev = prev_matrices[layer_name]
-            A_p = prev["A"].float()
-            B_p = prev["B"].float()
+            A_p = prev["A"].to(device=A_c.device, dtype=torch.float32)
+            B_p = prev["B"].to(device=B_c.device, dtype=torch.float32)
             s_p = float(prev.get("scaling", 1.0)) if apply_scaling else 1.0
             B_cat = torch.cat([s_c * B_c, -s_p * B_p], dim=1)
             A_cat = torch.cat([A_c, A_p], dim=0)

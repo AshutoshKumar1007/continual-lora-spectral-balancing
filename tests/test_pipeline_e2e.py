@@ -129,6 +129,8 @@ class _TinyBenchmark:
 
 @pytest.mark.parametrize("method,sb_cfg", [
     ("seqft", {"enabled": False, "mode": "none"}),
+    ("seqft", {"enabled": True, "mode": "spectral_reg", "lambda_spec": 0.5}),
+    ("seqft", {"enabled": True, "mode": "post_equalize", "frequency": "epoch"}),
     ("olora", {"enabled": True, "mode": "spectral_reg", "lambda_spec": 0.5}),
     ("olora", {"enabled": True, "mode": "post_equalize", "frequency": "epoch"}),
     ("oracle", {"enabled": False, "mode": "none"}),
@@ -187,6 +189,24 @@ def test_e2e_trainer_and_phase2_analysis(tmp_path, method, sb_cfg):
         assert summary["num_pairwise_observations"] == 3
         assert (out_p2 / "phase2_analysis_summary.json").exists()
         assert (tabs_p2 / "method_comparison.tex").exists()
+
+
+def test_load_reference_accs_roundtrip(tmp_path):
+    import json
+    from src.utils.metrics import compute_cl_metrics, load_reference_accs
+
+    zs_dir = tmp_path / "zeroshot_order0_seed42"
+    or_dir = tmp_path / "oracle_order0_seed42"
+    zs_dir.mkdir()
+    or_dir.mkdir()
+    (zs_dir / "final_results.json").write_text(json.dumps({"acc_matrix": [[0.1, 0.2], [0.1, 0.2]]}))
+    (or_dir / "final_results.json").write_text(json.dumps({"acc_matrix": [[0.9, 0.0], [0.0, 0.8]]}))
+
+    base, oracle = load_reference_accs(tmp_path, order_idx=0, seed=42)
+    assert np.allclose(base, [0.1, 0.2])
+    assert np.allclose(oracle, [0.9, 0.8])
+    m = compute_cl_metrics(np.array([[0.85, 0.0], [0.80, 0.78]]), baseline_accs=base, oracle_accs=oracle)
+    assert m["mean_plasticity_gap"] == pytest.approx(0.035)
 
 
 def test_real_peft_tiny_t5_olora_and_spectral_reg(tmp_path):

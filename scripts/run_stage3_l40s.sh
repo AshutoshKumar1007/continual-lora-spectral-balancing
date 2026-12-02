@@ -302,7 +302,7 @@ bundle_path = pathlib.Path(sys.argv[3])
 
 patterns = [
     "phase3_all_results.json",
-    "phase3.log",
+    "phase3*.log",
     "*/final_results.json",
     "*/cka_drift.json",
     "*/resolved_config.yaml",

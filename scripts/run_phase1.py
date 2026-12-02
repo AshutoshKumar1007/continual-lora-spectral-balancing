@@ -30,6 +30,7 @@ from src.training.spectral_balance import SpectralExtractionCallback
 from src.training.trainer import CLTrainer
 from src.utils.config import load_config, save_config
 from src.utils.logging import dump_environment, setup_logging
+from src.utils.metrics import load_reference_accs
 from src.utils.seed import set_seed
 
 
@@ -43,20 +44,6 @@ def _build_method_dict(config: dict, method: str) -> dict:
         "ortho_norm": str(ortho.get("ortho_norm", "l1")),
         "orthogonal_init": bool(ortho.get("orthogonal_init", False)),
     }
-
-
-def _load_reference_accs(output_root: Path, order_idx: int, seed: int) -> tuple[np.ndarray | None, np.ndarray | None]:
-    """Load zeroshot and oracle diagonal accuracies for the same order/seed if already run."""
-    baseline_accs, oracle_accs = None, None
-    zs_path = output_root / f"zeroshot_order{order_idx}_seed{seed}" / "final_results.json"
-    if zs_path.exists():
-        with open(zs_path) as f:
-            baseline_accs = np.array(json.load(f)["acc_matrix"])[-1, :]
-    or_path = output_root / f"oracle_order{order_idx}_seed{seed}" / "final_results.json"
-    if or_path.exists():
-        with open(or_path) as f:
-            oracle_accs = np.diag(np.array(json.load(f)["acc_matrix"]))
-    return baseline_accs, oracle_accs
 
 
 def run_single(
@@ -92,7 +79,7 @@ def run_single(
 
     baseline_accs, oracle_accs = (None, None)
     if method not in ("zeroshot", "oracle"):
-        baseline_accs, oracle_accs = _load_reference_accs(out_root_path, order_idx, seed)
+        baseline_accs, oracle_accs = load_reference_accs(out_root_path, order_idx, seed)
 
     callbacks = [
         LoggingCallback(),

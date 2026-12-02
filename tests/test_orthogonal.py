@@ -111,6 +111,43 @@ class TestQRSVDAndSpectralBalancing:
         )
         assert torch.allclose(d_recon, exact_diff, atol=1e-4)
 
+    def test_compute_diff_svd_handles_mixed_dtype_and_device_contract(self):
+        class _FakeTensorTo:
+            def __init__(self, inner, expected_dev):
+                self._inner = inner
+                self._expected_dev = expected_dev
+
+            def to(self, device=None, dtype=None):
+                assert str(device) == str(self._expected_dev)
+                return self._inner.to(dtype=dtype)
+
+        m = _MockLoRAModel(d_in=16, d_out=12, r=4)
+        curr = extract_lora_matrices(m)
+        with torch.no_grad():
+            m.l1.lora_B["default"].weight.add_(0.25)
+        nxt = extract_lora_matrices(m)
+        prev_wrapped = {
+            k: {
+                "A": _FakeTensorTo(v["A"].to(torch.bfloat16), nxt[k]["A"].device),
+                "B": _FakeTensorTo(v["B"].to(torch.bfloat16), nxt[k]["B"].device),
+                "scaling": v["scaling"],
+            }
+            for k, v in curr.items()
+        }
+        diff = compute_diff_svd(nxt, prev_wrapped)
+        assert diff["l1"]["S"].shape[0] <= 8
+        if torch.cuda.is_available():
+            curr_gpu = {
+                k: {"A": v["A"].cuda(), "B": v["B"].cuda(), "scaling": v["scaling"]}
+                for k, v in nxt.items()
+            }
+            prev_cpu = {
+                k: {"A": v["A"].cpu(), "B": v["B"].cpu(), "scaling": v["scaling"]}
+                for k, v in curr.items()
+            }
+            diff_gpu = compute_diff_svd(curr_gpu, prev_cpu)
+            assert diff_gpu["l1"]["S"].is_cuda
+
     def test_spectral_balance_preserves_shapes_norm_and_filters_target_layers(self):
         model = _MockLoRAModel(d_in=32, d_out=24, r=4)
         before_l2 = (model.l2.lora_B["default"].weight @ model.l2.lora_A["default"].weight).clone()

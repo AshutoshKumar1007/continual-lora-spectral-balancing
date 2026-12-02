@@ -165,7 +165,7 @@ class SpectralBalanceCallback:
             for name, param in trainer.model.named_parameters():
                 if not param.requires_grad:
                     continue
-                if any(layer in name for layer in stats):
+                if any(name == layer or name.startswith(f"{layer}.") for layer in stats):
                     if param in opt.state:
                         opt.state[param].clear()
 

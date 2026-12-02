@@ -16,8 +16,11 @@ import copy
 import itertools
 import json
 import logging
+import os
 import sys
 from pathlib import Path
+
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -31,6 +34,7 @@ from src.training.spectral_balance import (
 from src.training.trainer import CLTrainer
 from src.utils.config import load_config, save_config
 from src.utils.logging import dump_environment, setup_logging
+from src.utils.metrics import load_reference_accs
 from src.utils.seed import set_seed
 
 logger = logging.getLogger(__name__)
@@ -54,11 +58,12 @@ def run_single(
     balance_mode: str,
     order_idx: int,
     seed: int,
-    balance_frequency: str = "epoch",
+    balance_frequency: str | None = None,
     lambda_spec: float | None = None,
     target_layers: list[str] | None = None,
     layer_tag: str | None = None,
     output_root: str = "experiments/phase3_intervention",
+    phase1_dir: str | None = "experiments/phase1_diagnostic",
     skip_existing: bool = False,
 ) -> dict:
     """Execute a single Phase 3 intervention run on an isolated config copy."""
@@ -66,6 +71,7 @@ def run_single(
     config.setdefault("project", {})["seed"] = seed
 
     sb_cfg = copy.deepcopy(config.get("spectral_balance", {}))
+    freq = balance_frequency or str(sb_cfg.get("frequency", "epoch"))
     if balance_mode == "none":
         sb_cfg["enabled"] = False
         sb_cfg["mode"] = "none"
@@ -80,9 +86,9 @@ def run_single(
     elif balance_mode == "post_equalize":
         sb_cfg["enabled"] = True
         sb_cfg["mode"] = "post_equalize"
-        sb_cfg["frequency"] = balance_frequency
+        sb_cfg["frequency"] = freq
         sb_cfg["target_layers"] = target_layers
-        mode_tag = f"posteq_{balance_frequency}"
+        mode_tag = f"posteq_{freq}"
     else:
         raise ValueError(f"Unknown balance_mode: {balance_mode}")
 
@@ -105,6 +111,7 @@ def run_single(
 
     model, tokenizer = build_model(config)
     benchmark = CLBenchmark(config, tokenizer, order_idx=order_idx)
+    baseline_accs, oracle_accs = load_reference_accs(phase1_dir, order_idx, seed)
 
     callbacks = [
         LoggingCallback(),
@@ -115,7 +122,7 @@ def run_single(
     if balance_mode == "post_equalize":
         callbacks.append(
             SpectralBalanceCallback(
-                frequency=balance_frequency,
+                frequency=freq,
                 mode="equalize",
                 preserve_norm=bool(sb_cfg.get("preserve_norm", True)),
                 alpha_blend=float(sb_cfg.get("equalize_alpha", 1.0)),
@@ -131,6 +138,8 @@ def run_single(
         config=config,
         callbacks=callbacks,
         output_dir=output_dir,
+        baseline_accs=baseline_accs,
+        oracle_accs=oracle_accs,
     )
     metrics = trainer.train()
 
@@ -139,11 +148,12 @@ def run_single(
         "method": method,
         "balance": balance_mode != "none",
         "balance_mode": balance_mode,
-        "balance_frequency": balance_frequency if balance_mode == "post_equalize" else None,
+        "balance_frequency": freq if balance_mode == "post_equalize" else None,
         "lambda_spec": sb_cfg.get("lambda_spec") if balance_mode == "spectral_reg" else None,
         "target_layers": target_layers,
         "layer_tag": l_tag,
         "order_idx": order_idx,
+        "task_list": benchmark.task_list,
         "seed": seed,
         "metrics": metrics,
         "acc_matrix": trainer.acc_matrix.tolist(),
@@ -189,6 +199,7 @@ def main():
         choices=["mechanism", "frequency", "layer_selection"],
         default=None,
     )
+    parser.add_argument("--phase1-dir", default="experiments/phase1_diagnostic")
     parser.add_argument("--phase2-dir", default="experiments/phase2_analysis")
     parser.add_argument("--skip-existing", action="store_true", help="Resume: skip runs that already have final_results.json")
     parser.add_argument("--skip-none", action="store_true", help="Skip 'none' baseline cells if already run in Phase 1")
@@ -200,7 +211,8 @@ def main():
         config.setdefault("compute", {})["device"] = args.device
     output_root = args.output or config.get("output", {}).get("results_dir", "experiments/phase3_intervention")
     Path(output_root).mkdir(parents=True, exist_ok=True)
-    setup_logging("phase3", log_dir=output_root)
+    log_name = f"phase3_{args.method}" if args.method else "phase3"
+    setup_logging(log_name, log_dir=output_root)
 
     seeds = [args.seed] if args.seed is not None else list(config.get("run_matrix", {}).get("seeds", [42, 123, 456]))
     orders = [args.order] if args.order is not None else list(config.get("run_matrix", {}).get("orders", [0, 1, 2]))
@@ -215,7 +227,7 @@ def main():
                 run_single(
                     config, method, "spectral_reg", order, seed,
                     lambda_spec=lam, output_root=f"{output_root}/ablation_mechanism",
-                    skip_existing=args.skip_existing,
+                    phase1_dir=args.phase1_dir, skip_existing=args.skip_existing,
                 )
             )
     elif args.ablation == "frequency":
@@ -228,7 +240,7 @@ def main():
                 run_single(
                     config, method, "post_equalize", order, seed,
                     balance_frequency=freq, output_root=f"{output_root}/ablation_frequency",
-                    skip_existing=args.skip_existing,
+                    phase1_dir=args.phase1_dir, skip_existing=args.skip_existing,
                 )
             )
     elif args.ablation == "layer_selection":
@@ -249,7 +261,7 @@ def main():
                     config, method, mode, order, seed,
                     target_layers=target_layers, layer_tag=name,
                     output_root=f"{output_root}/ablation_layers",
-                    skip_existing=args.skip_existing,
+                    phase1_dir=args.phase1_dir, skip_existing=args.skip_existing,
                 )
             )
     else:
@@ -263,7 +275,8 @@ def main():
             all_results.append(
                 run_single(
                     config, method, mode, order, seed,
-                    output_root=output_root, skip_existing=args.skip_existing,
+                    output_root=output_root, phase1_dir=args.phase1_dir,
+                    skip_existing=args.skip_existing,
                 )
             )
 
@@ -279,8 +292,10 @@ def main():
             item = json.load(f)
         merged[item["run_name"]] = item
     agg_path = Path(output_root) / "phase3_all_results.json"
-    with open(agg_path, "w") as f:
+    tmp_path = Path(output_root) / f".phase3_all_results.{os.getpid()}.tmp"
+    with open(tmp_path, "w") as f:
         json.dump(list(merged.values()), f, indent=2)
+    os.replace(tmp_path, agg_path)
 
 
 if __name__ == "__main__":
