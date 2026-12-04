@@ -1,13 +1,13 @@
 # Project Status
 
 **Spectral Anatomy of Forgetting in NLP Continual LoRA**
-*Last updated: 2026-12-03*
+*Last updated: 2026-12-04*
 
 ---
 
-## Overall Status: Core Code Audited & Verified · Phase 1 & 2 Complete on L40S · Phase 3 Ready
+## Overall Status: Phases 1–3 Complete (86 Runs on L40S) · Preprint Compiled (`paper/main.pdf`) · Phase 4 Excluded/Future Work
 
-Following a full codebase and methodology audit, all structural bugs, config schema mismatches, train/eval data leakage issues, T5 `fp16` precision hazards, O-LoRA multi-task mechanics, and rank-$r$ QR+SVD / spectral balancing math flaws have been resolved. Phase 1 (36 runs across `zeroshot`, `oracle`, `seqft`, `olora`) and Phase 2 diagnostic analysis are complete on NVIDIA L40S (48 GB); Phase 3 (`seqft`/`olora` × `spectral_reg`/`post_equalize` + ablations) and Phase 4 scripts are ready for execution.
+All Phase 1–3 continual learning experiments (`86` total runs across `zeroshot`, `oracle`, `seqft`, `olora`, the `2×3` spectral balancing factorial, and 3 ablation sweeps) have completed cleanly in `bfloat16` on NVIDIA L40S (48 GB). Local Phase 2 reporting fixes (`oracle` diagonal AA + within-method Spearman correlations), publication figure/table/manifest generation (`scripts/generate_paper_assets.py`), and the 14-page LaTeX preprint ([`paper/main.pdf`](../paper/main.pdf)) are complete and verified. Phase 4 (`large_15task` / LLaMA-2 QLoRA) is intentionally excluded from this release as future work.
 
 ---
 
@@ -20,7 +20,8 @@ Following a full codebase and methodology audit, all structural bugs, config sch
 | Models & QR+SVD (`src/models/`) | Fixed | `float32` default for T5 on T4, rank-$r$ thin QR+SVD (`compute_svd`, `compute_diff_svd`), rank-$r$ `spectral_balance`, exact `merge_and_reset_lora` |
 | Training (`src/training/`) | Fixed | True multi-task O-LoRA (`OrthoRegularizer` + frozen sum), differentiable Rényi-2 `SpectralRegularizer`, partial grad-accum flush, `zeroshot` + `oracle` modes, CKA drift probes |
 | Analysis (`src/analysis/`) | Fixed & Verified | Rank-collapse safe `compute_sir`, `compute_sci`, input/output overlap ($V, U$), pairwise interference $F_{j \to t}$, canonical layer vulnerability, negative-bar plot support |
-| Phase Scripts (`scripts/`) | Fixed | Non-mutating config copies, aligned Phase 1–4 CLI & schema, automated Phase 2 tables & plots |
+| Phase Scripts (`scripts/`) | Fixed & Expanded | Non-mutating config copies, fixed `oracle` diagonal + within-method Phase 2 correlations, plus `generate_paper_assets.py` |
+| Publication Preprint (`paper/`) | Compiled & Verified | `main.pdf` (14 pages), `main.tex`, verified `references.bib`, vector figures, LaTeX tables, and `metrics_manifest.json` |
 | Design & Math Docs (`docs/`) | Created & Synced | Added `DESIGN_DECISIONS.md` (ADR-001 to ADR-008) and `EXPERIMENT_MATHEMATICS.md` |
 
 ---
@@ -28,13 +29,13 @@ Following a full codebase and methodology audit, all structural bugs, config sch
 ## Test Verification Status
 
 - **Verified full PyTorch + PEFT + Transformers test suite:**
-  - `pytest tests/ -v`: **57 passed, 0 failed, 0 skipped** across [test_benchmark.py](../tests/test_benchmark.py), [test_orthogonal.py](../tests/test_orthogonal.py), [test_spectral.py](../tests/test_spectral.py), and [test_pipeline_e2e.py](../tests/test_pipeline_e2e.py) — including real `transformers.T5ForConditionalGeneration` + `peft.get_peft_model` O-LoRA + `SpectralRegularizer`, `SeqFT` + `spectral_reg`/`post_equalize`, mixed-device `compute_diff_svd`, and Phase 2 analysis end-to-end.
+  - `python -m pytest tests/ -v`: **58 passed, 0 failed, 0 skipped** across [test_benchmark.py](../tests/test_benchmark.py), [test_orthogonal.py](../tests/test_orthogonal.py), [test_spectral.py](../tests/test_spectral.py), and [test_pipeline_e2e.py](../tests/test_pipeline_e2e.py) — including real `transformers.T5ForConditionalGeneration` + `peft.get_peft_model` O-LoRA + `SpectralRegularizer`, `SeqFT` + `spectral_reg`/`post_equalize`, mixed-device `compute_diff_svd`, and Phase 2 `oracle` diagonal + within-method correlation analysis end-to-end.
 
 ---
 
-## Execution Roadmap (L40S 48 GB / Kaggle T4)
+## Execution & Publication Status
 
-1. **Pre-flight & Phase 1 (Done on L40S):** Verified test suite + 36 baseline & spectral runs (`zeroshot`, `oracle`, `seqft`, `olora` × 3 orders × 3 seeds).
-2. **Phase 2 (Done):** Executed CPU diagnostic pipeline (`scripts/run_phase2_analysis.py`) + within-method spectral/overlap correlation and CKA checks.
-3. **Phase 3 (Ready via `scripts/run_stage3_l40s.sh`):** Run `{seqft, olora} × {spectral_reg, post_equalize}` factorial + `mechanism`/`frequency`/`layer_selection` ablations.
-4. **Phase 4 (Pending Phase 3):** Run 15-task (`large_15task`) and optional LLaMA-2 QLoRA validation via `scripts/run_phase4_extended.py`.
+1. **Phase 1 & 2 (Done on L40S, 36 runs):** Verified `zeroshot` (`0.0000`), `oracle` diagonal (`0.8936 ± 0.0012`), `seqft` (`0.8465`), and `olora` (`0.8680`) × 3 orders × 3 seeds + within-method causal confound isolation (`Overlap_U` $\rho=+0.470$ under O-LoRA).
+2. **Phase 3 Factorial & Ablations (Done on L40S, 50 runs):** Completed `2×3` factorial (`SeqFT + PostEqualize = 0.8732`, 61% BWT reduction; `O-LoRA + PostEqualize = 0.8732`, significant plasticity recovery $\Delta\mathrm{PG}=-0.0042$) and 14 ablations (`PostEqualize 10_steps` peak `0.8795`).
+3. **Preprint & Release Artifacts (Done):** Compiled [`paper/main.pdf`](../paper/main.pdf) via `pdflatex` + `bibtex` with deterministic metric verification in [`paper/metrics_manifest.json`](../paper/metrics_manifest.json).
+4. **Phase 4 (Excluded from Current Study / Future Work):** `scripts/run_phase4_extended.py` (`large_15task` + optional LLaMA-2 QLoRA) remains staged for follow-up scale validation.

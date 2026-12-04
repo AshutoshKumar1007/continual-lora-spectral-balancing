@@ -25,10 +25,20 @@ env/
 .ipynb_checkpoints/
 
 # Results and outputs (generated at runtime)
-results/
-outputs/
-logs/
-figures/
+/results/
+/outputs/
+/logs/
+/figures/
+
+# LaTeX build artifacts
+paper/*.aux
+paper/*.bbl
+paper/*.blg
+paper/*.log
+paper/*.out
+paper/*.fls
+paper/*.fdb_latexmk
+paper/*.synctex.gz
 
 # Data (downloaded at runtime)
 /data/

@@ -1,0 +1,16 @@
+\begin{table}[t]
+\centering
+\small
+\caption{Spearman rank correlations ($\rho$) between spectral/subspace metrics and pairwise interference $F_{j \to t}$, comparing pooled Phase 1 ($n=108$) against within-method stratification ($n=54$ pairs per cell).}
+\label{tab:correlations}
+\begin{tabular}{lcccc}
+\toprule
+Metric & Pooled ($n=108$) & SeqFT ($n=54$) & O-LoRA None ($n=54$) & O-LoRA PostEq ($n=54$) \\
+\midrule
+SCI (inflictor) & +0.308$^{**}$ (0.0012) & +0.050 (0.7171) & -0.122 (0.3789) & +0.103 (0.4607) \\
+$\mathrm{Overlap}_V$ & +0.377$^{***}$ ($<$0.0001) & +0.260 (0.0572) & -0.021 (0.8784) & -0.277$^{*}$ (0.0426) \\
+$\mathrm{Overlap}_U$ & +0.456$^{***}$ ($<$0.0001) & +0.120 (0.3893) & +0.470$^{***}$ (0.0003) & +0.432$^{**}$ (0.0011) \\
+Top-1 $\mathrm{Overlap}_U$ & +0.425$^{***}$ ($<$0.0001) & +0.124 (0.3725) & +0.384$^{**}$ (0.0042) & +0.444$^{***}$ (0.0008) \\
+\bottomrule
+\end{tabular}
+\end{table}

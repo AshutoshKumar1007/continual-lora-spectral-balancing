@@ -209,6 +209,32 @@ def test_load_reference_accs_roundtrip(tmp_path):
     assert m["mean_plasticity_gap"] == pytest.approx(0.035)
 
 
+def test_phase2_oracle_diagonal_and_within_method_summary(tmp_path):
+    import json
+
+    p1 = tmp_path / "p1"
+    for name, acc, aa, bwt in [
+        ("oracle_order0_seed42", [[0.9, 0.0, 0.0], [0.0, 0.8, 0.0], [0.0, 0.0, 0.85]], 0.283, -0.85),
+        ("seqft_order0_seed42", [[0.9, 0.0, 0.0], [0.7, 0.85, 0.0], [0.6, 0.75, 0.9]], 0.75, -0.20),
+    ]:
+        rd = p1 / name
+        rd.mkdir(parents=True)
+        (rd / "final_results.json").write_text(json.dumps({
+            "run_name": name,
+            "method": name.split("_")[0],
+            "order_idx": 0,
+            "seed": 42,
+            "metrics": {"AA": aa, "BWT": bwt, "FWT": 0.0},
+            "acc_matrix": acc,
+        }))
+
+    summary = run_analysis(p1, tmp_path / "p2", tmp_path / "figs", tmp_path / "tabs")
+    assert summary["method_metrics"]["oracle"]["AA"] == pytest.approx(0.85)
+    assert summary["method_metrics"]["oracle"]["BWT"] is None
+    tex = (tmp_path / "tabs" / "method_comparison.tex").read_text()
+    assert "oracle & 0.850" in tex and "---" in tex
+
+
 def test_real_peft_tiny_t5_olora_and_spectral_reg(tmp_path):
     """Verify real transformers T5ForConditionalGeneration + real PEFT LoRA end-to-end."""
     peft = pytest.importorskip("peft")

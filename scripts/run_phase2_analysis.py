@@ -122,32 +122,45 @@ def run_analysis(phase1_dir: Path, output_dir: Path, figures_dir: Path, tables_d
         res = run["results"]
         m = res["method"]
         metrics = res["metrics"]
-        bucket = method_buckets.setdefault(m, {"AA": [], "BWT": [], "FWT": []})
-        bucket["AA"].append(float(metrics["AA"]))
-        bucket["BWT"].append(float(metrics["BWT"]))
-        bucket["FWT"].append(float(metrics.get("FWT", 0.0)))
+        if m == "oracle":
+            acc_diag = np.diag(np.asarray(res["acc_matrix"], dtype=float))
+            bucket = method_buckets.setdefault(m, {"AA": []})
+            bucket["AA"].append(float(np.mean(acc_diag)))
+        else:
+            bucket = method_buckets.setdefault(m, {"AA": [], "BWT": [], "FWT": []})
+            bucket["AA"].append(float(metrics["AA"]))
+            if m != "zeroshot":
+                bucket["BWT"].append(float(metrics["BWT"]))
+                bucket["FWT"].append(float(metrics.get("FWT", 0.0)))
 
-    avg_method_metrics = {
-        m: {
+    avg_method_metrics = {}
+    for m, v in method_buckets.items():
+        entry: dict[str, float | int | None] = {
             "AA": float(np.mean(v["AA"])),
             "AA_std": float(np.std(v["AA"])),
-            "BWT": float(np.mean(v["BWT"])),
-            "BWT_std": float(np.std(v["BWT"])),
-            "FWT": float(np.mean(v["FWT"])),
-            "FWT_std": float(np.std(v["FWT"])),
             "n_runs": len(v["AA"]),
         }
-        for m, v in method_buckets.items()
-    }
+        for key in ("BWT", "FWT"):
+            vals = v.get(key)
+            if vals:
+                entry[key] = float(np.mean(vals))
+                entry[f"{key}_std"] = float(np.std(vals))
+            else:
+                entry[key] = None
+                entry[f"{key}_std"] = None
+        avg_method_metrics[m] = entry
 
-    # ── 3. Pooled Pairwise Interference & Spectral/Overlap Correlation (H1 + H2) ──
-    pooled_x: dict[str, list[float]] = {
-        "sci": [], "spectral_entropy": [], "effective_rank": [],
-        "top1_energy": [], "sir": [],
-        "overlap_V": [], "overlap_U": [], "top1_overlap_V": [], "top1_overlap_U": [],
-    }
+    # ── 3. Pooled & Within-Method Pairwise Interference Correlation (H1 + H2) ──
+    metric_keys = (
+        "sci", "spectral_entropy", "effective_rank",
+        "top1_energy", "sir",
+        "overlap_V", "overlap_U", "top1_overlap_V", "top1_overlap_U",
+    )
+    pooled_x: dict[str, list[float]] = {k: [] for k in metric_keys}
     pooled_y_pairwise: list[float] = []
     pooled_labels: list[str] = []
+    method_x: dict[str, dict[str, list[float]]] = {}
+    method_y: dict[str, list[float]] = {}
     per_layer_sci_obs: dict[str, list[float]] = {}
     per_layer_forget_obs: dict[str, list[float]] = {}
     all_layer_overlap_vals: dict[str, list[float]] = {}
@@ -174,12 +187,13 @@ def run_analysis(phase1_dir: Path, output_dir: Path, figures_dir: Path, tables_d
             if not layers_t:
                 continue
 
-            # Mean inflictor spectral metrics across layers
-            pooled_x["sci"].append(float(np.mean([v["sci"] for v in layers_t.values()])))
-            pooled_x["spectral_entropy"].append(float(np.mean([v["spectral_entropy"] for v in layers_t.values()])))
-            pooled_x["effective_rank"].append(float(np.mean([v["effective_rank"] for v in layers_t.values()])))
-            pooled_x["top1_energy"].append(float(np.mean([v["top1_energy"] for v in layers_t.values()])))
-            pooled_x["sir"].append(float(np.mean([v["sir"] for v in layers_t.values()])))
+            obs = {
+                "sci": float(np.mean([v["sci"] for v in layers_t.values()])),
+                "spectral_entropy": float(np.mean([v["spectral_entropy"] for v in layers_t.values()])),
+                "effective_rank": float(np.mean([v["effective_rank"] for v in layers_t.values()])),
+                "top1_energy": float(np.mean([v["top1_energy"] for v in layers_t.values()])),
+                "sir": float(np.mean([v["sir"] for v in layers_t.values()])),
+            }
 
             # Mean subspace overlap between victim j and inflictor t across shared layers
             ov_U, ov_V, t1_U, t1_V = [], [], [], []
@@ -196,14 +210,21 @@ def run_analysis(phase1_dir: Path, output_dir: Path, figures_dir: Path, tables_d
                     per_layer_sci_obs.setdefault(lname, []).append(layers_t[lname]["sci"])
                     per_layer_forget_obs.setdefault(lname, []).append(rec["forgetting"])
 
-            pooled_x["overlap_U"].append(float(np.mean(ov_U)) if ov_U else 0.0)
-            pooled_x["overlap_V"].append(float(np.mean(ov_V)) if ov_V else 0.0)
-            pooled_x["top1_overlap_U"].append(float(np.mean(t1_U)) if t1_U else 0.0)
-            pooled_x["top1_overlap_V"].append(float(np.mean(t1_V)) if t1_V else 0.0)
+            obs["overlap_U"] = float(np.mean(ov_U)) if ov_U else 0.0
+            obs["overlap_V"] = float(np.mean(ov_V)) if ov_V else 0.0
+            obs["top1_overlap_U"] = float(np.mean(t1_U)) if t1_U else 0.0
+            obs["top1_overlap_V"] = float(np.mean(t1_V)) if t1_V else 0.0
+
+            mx = method_x.setdefault(method, {k: [] for k in metric_keys})
+            for k in metric_keys:
+                pooled_x[k].append(obs[k])
+                mx[k].append(obs[k])
             pooled_y_pairwise.append(rec["forgetting"])
+            method_y.setdefault(method, []).append(rec["forgetting"])
             pooled_labels.append(f"{_task_short_name(tk_j)}->{_task_short_name(tk_t)}")
 
     pairwise_corr = {}
+    within_method_corr = {}
     ols_summary = {}
     if len(pooled_y_pairwise) >= 3:
         pairwise_corr = spectral_forgetting_correlation(
@@ -212,6 +233,11 @@ def run_analysis(phase1_dir: Path, output_dir: Path, figures_dir: Path, tables_d
         feat_names = ["sci", "spectral_entropy", "overlap_V", "overlap_U", "top1_overlap_V"]
         X_mat = np.column_stack([pooled_x[fn] for fn in feat_names])
         ols_summary = multi_metric_analysis(X_mat, np.asarray(pooled_y_pairwise), feat_names)
+    for m_name, y_vals in method_y.items():
+        if len(y_vals) >= 3:
+            within_method_corr[m_name] = spectral_forgetting_correlation(
+                method_x[m_name], y_vals, method="spearman"
+            )
 
     layer_corr = layer_level_correlation(per_layer_sci_obs, per_layer_forget_obs)
 
@@ -318,16 +344,19 @@ def run_analysis(phase1_dir: Path, output_dir: Path, figures_dir: Path, tables_d
             title="Average Accuracy Comparison",
             save_path=figures_dir / "method_comparison_aa.pdf",
         )
-        plot_method_comparison_bar(
-            avg_method_metrics, metric_name="BWT",
-            title="Backward Transfer Comparison",
-            save_path=figures_dir / "method_comparison_bwt.pdf",
-        )
+        bwt_metrics = {k: v for k, v in avg_method_metrics.items() if v.get("BWT") is not None}
+        if bwt_metrics:
+            plot_method_comparison_bar(
+                bwt_metrics, metric_name="BWT",
+                title="Backward Transfer Comparison",
+                save_path=figures_dir / "method_comparison_bwt.pdf",
+            )
 
     # ── 6. Save Analysis Summary & Tables ──
     analysis_summary = {
         "method_metrics": avg_method_metrics,
         "pairwise_forgetting_correlations": pairwise_corr,
+        "within_method_correlations": within_method_corr,
         "multi_metric_ols": ols_summary,
         "layer_level_correlations": layer_corr,
         "top_vulnerable_layers": top_vulnerable,
@@ -341,8 +370,15 @@ def run_analysis(phase1_dir: Path, output_dir: Path, figures_dir: Path, tables_d
 
     _write_latex_table(avg_method_metrics, tables_dir / "method_comparison.tex")
     _write_correlation_csv(pairwise_corr, tables_dir / "pairwise_correlations.csv")
+    _write_within_method_csv(within_method_corr, tables_dir / "within_method_correlations.csv")
     _write_vulnerability_csv(top_vulnerable, tables_dir / "vulnerable_layers.csv")
     return analysis_summary
+
+
+def _fmt_metric(val: float | None, std: float | None) -> str:
+    if val is None or std is None:
+        return "---"
+    return f"{val:.3f} $\\pm$ {std:.3f}"
 
 
 def _write_latex_table(method_metrics: dict, path: Path) -> None:
@@ -359,9 +395,9 @@ def _write_latex_table(method_metrics: dict, path: Path) -> None:
     ]
     for method, m in method_metrics.items():
         lines.append(
-            f"{method} & {m['AA']:.3f} $\\pm$ {m['AA_std']:.3f} "
-            f"& {m['BWT']:.3f} $\\pm$ {m['BWT_std']:.3f} "
-            f"& {m['FWT']:.3f} $\\pm$ {m['FWT_std']:.3f} \\\\"
+            f"{method} & {_fmt_metric(m['AA'], m['AA_std'])} "
+            f"& {_fmt_metric(m.get('BWT'), m.get('BWT_std'))} "
+            f"& {_fmt_metric(m.get('FWT'), m.get('FWT_std'))} \\\\"
         )
     lines.extend([r"\bottomrule", r"\end{tabular}", r"\end{table}"])
     with open(path, "w") as f:
@@ -377,6 +413,18 @@ def _write_correlation_csv(corr: dict, path: Path) -> None:
             writer.writerow([
                 metric_name, vals["correlation"], vals["p_value"], vals["significant"], vals["n"]
             ])
+
+
+def _write_within_method_csv(within: dict, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["method", "metric", "spearman_rho", "p_value", "significant", "n"])
+        for method_name, corr in within.items():
+            for metric_name, vals in corr.items():
+                writer.writerow([
+                    method_name, metric_name, vals["correlation"], vals["p_value"], vals["significant"], vals["n"]
+                ])
 
 
 def _write_vulnerability_csv(top_layers: list[dict], path: Path) -> None:

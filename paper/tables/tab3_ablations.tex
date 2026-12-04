@@ -1,0 +1,28 @@
+\begin{table*}[t]
+\centering
+\small
+\caption{Phase 3 ablation sweeps on O-LoRA (Order 0, Seed 42; baseline \texttt{olora\_none}: $\text{AA}=0.8658$, $\text{BWT}=-0.0077$, $\text{PG}=+0.0240$, $\|A\|_F=1.673$, $21.2\text{m}$).}
+\label{tab:ablations}
+\begin{tabular}{llccccccc}
+\toprule
+Sweep & Setting & AA $\uparrow$ & BWT $\uparrow$ & PG $\downarrow$ & SCI & $\|A\|_F$ & $|A_t A_j^T|$ & Time \\
+\midrule
+Mechanism & $\lambda_{\text{spec}}=0.1$ & 0.8700 & -0.0110 & +0.0172 & 0.1595 & 1.713 & 0.00020 & 28.8m \\
+Mechanism & $\lambda_{\text{spec}}=0.5$ & 0.8690 & -0.0110 & +0.0182 & 0.1314 & 1.714 & 0.00020 & 28.8m \\
+Mechanism & $\lambda_{\text{spec}}=1.0$ & 0.8723 & -0.0117 & +0.0145 & 0.1273 & 1.717 & 0.00020 & 28.8m \\
+Mechanism & $\lambda_{\text{spec}}=2.0$ & 0.8670 & -0.0087 & +0.0220 & 0.1258 & 1.719 & 0.00021 & 28.8m \\
+\midrule
+Frequency & PostEq (Task) & 0.8662 & -0.0133 & +0.0192 & 0.1250 & 0.959 & 0.00009 & 21.1m \\
+Frequency & PostEq (Epoch) & 0.8743 & -0.0083 & +0.0150 & 0.1250 & 0.925 & 0.00009 & 21.1m \\
+Frequency & PostEq (50 steps) & 0.8767 & -0.0070 & +0.0135 & 0.1250 & 0.835 & 0.00009 & 21.2m \\
+Frequency & PostEq (10 steps) & \textbf{0.8795} & -0.0053 & +0.0120 & 0.1250 & 0.634 & 0.00008 & 21.7m \\
+Frequency & PostEq (Every step) & 0.8742 & -0.0073 & +0.0157 & 0.1250 & 0.580 & 0.00003 & 27.6m \\
+\midrule
+Layers & All 144 layers & 0.8730 & -0.0047 & +0.0190 & 0.1316 & 1.715 & 0.00020 & 28.9m \\
+Layers & Top-5 vulnerable & 0.8687 & -0.0117 & +0.0180 & 0.4897 & 1.683 & 0.00020 & 21.5m \\
+Layers & Top-3 vulnerable & 0.8680 & -0.0110 & +0.0192 & 0.4939 & 1.683 & 0.00020 & 21.3m \\
+Layers & Late blocks 18--23 & 0.8678 & -0.0107 & +0.0197 & 0.3979 & 1.695 & 0.00020 & 23.2m \\
+Layers & Early blocks 0--5 & 0.8670 & -0.0150 & +0.0172 & 0.4305 & 1.686 & 0.00020 & 23.2m \\
+\bottomrule
+\end{tabular}
+\end{table*}

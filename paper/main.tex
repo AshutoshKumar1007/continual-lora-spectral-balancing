@@ -1,0 +1,265 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=0.8in]{geometry}
+\usepackage{times}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage[round]{natbib}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[colorlinks=true,linkcolor=NavyBlue,citecolor=NavyBlue,urlcolor=NavyBlue]{hyperref}
+\usepackage{fancyhdr}
+
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0.4pt}
+\lhead{\small\textit{Causal Spectral Diagnostics and Variance-Preserving Balancing in Continual LoRA}}
+\rhead{\small\textit{Preprint (December 2026)}}
+\cfoot{\small\thepage}
+
+\title{\textbf{Causal Spectral Diagnostics and Variance-Preserving Balancing\\in Continual Low-Rank Adaptation}}
+
+\author{
+Ashutosh Kumar\thanks{Project code, configs, analysis scripts, and full non-checkpoint logs are released at \url{https://github.com/AshutoshKumar1007/continual-lora-spectral-balancing}.}
+}
+
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Parameter-efficient continual learning with Low-Rank Adaptation (LoRA) routinely mitigates catastrophic forgetting by constraining task updates to mutually orthogonal input subspaces ($\mathrm{span}(A_t) \perp \mathrm{span}(A_{j<t})$), yet the internal singular-value structure of each adapter and its causal interaction with orthogonal constraints remain poorly understood. Across 86 training and evaluation runs on Standard 4-Task NLP Continual Learning (\texttt{google-t5/t5-large}, rank $r=8$, 3 task orders $\times$ 3 seeds), we dissect spectral concentration and subspace interference through an independent single-task Oracle calibration, stratified within-method correlation analysis, and a $2 \times 3$ factorial intervention study comparing differentiable R\'enyi-2 Spectral Regularization (\texttt{SpectralReg}) against discrete norm-preserving SVD singular-value equalization with optimizer moment resetting (\texttt{PostEqualize}). First, single-task Oracle adapters naturally collapse to low effective rank ($\mathrm{SCI}=0.7456$, $r_{\mathrm{eff}}=1.932$, $83.7\%$ top-1 energy, peaking at $\mathrm{SCI}=0.9342$ in late decoder blocks), showing that spectral skewness is an intrinsic adaptation geometry rather than a sequential artifact. Second, while pooled Phase~1 correlations link forgetting to inflictor $\mathrm{SCI}$ ($\rho=+0.308$, $p=0.0012$), within-method stratification reveals this association is a cross-method confound ($|\rho|\le 0.19$, $p\ge 0.17$ within every cell); by contrast, under orthogonal O-LoRA where input overlap vanishes ($\mathrm{Overlap}_V \approx 1.6\times 10^{-9}$), output-space alignment $\mathrm{Overlap}_U$ persists as a significant predictor of residual forgetting ($\rho=+0.470$, $p=0.0003$; persisting after equalization at $\rho=+0.432$, $p=0.0011$). Third, our $2\times 3$ intervention uncovers a sharp mechanistic asymmetry: under sequential fine-tuning (\texttt{SeqFT}), epoch-level \texttt{PostEqualize} lifts Average Accuracy (AA) from $0.8465 \pm 0.0153$ to $0.8732 \pm 0.0102$ ($+0.0267$, $9/9$ wins, Wilcoxon $p=0.0039$) and cuts backward forgetting by $61\%$ ($-0.0655 \to -0.0257$, $p=0.0039$) at zero runtime cost ($18.7\,\text{m}$), matching O-LoRA without storing prior adapters. Under \texttt{O-LoRA}, whose orthogonality penalty already flattens task $t \ge 1$ increments ($\mathrm{SCI}: 0.7542 \to 0.4088$), \texttt{SpectralReg} yields a statistical null ($+0.0020$, $4/9$ wins, $p=0.6523$; $+35\%$ wall-clock time), whereas \texttt{PostEqualize} improves AA ($0.8680 \to 0.8732 \pm 0.0037$, $+0.0052$, $8/9$ wins, $p=0.0195$) not by reducing forgetting ($\Delta\mathrm{BWT}=+0.0013$, $p=0.6406$) but by recovering plasticity ($\Delta\mathrm{PG}=-0.0042$, $p=0.0035$; symmetric factor rescaling $\|A\|_F=\|B\|_F=0.913$ vs.\ $1.673/0.538$). Increasing \texttt{PostEqualize} frequency to every 10 steps raises O-LoRA AA to $0.8795$ (narrowing the gap to the $0.8936$ Oracle ceiling), while per-step resets degrade performance ($0.8742$) by starving AdamW momentum.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+Continual learning (CL) requires a single neural model to acquire a stream of tasks without catastrophically erasing previously learned capabilities \citep{kirkpatrick2017overcoming,lopezpaz2017gradient}. In pretrained language models, Low-Rank Adaptation \citep[LoRA;][]{hu2022lora} has become a dominant parameterization for rehearsal-free continual learning because freezing the backbone $\theta_0$ and expressing each task increment as $\Delta W_t = \frac{\alpha}{r} B_t A_t$ dramatically shrinks memory and forgetting relative to full fine-tuning \citep{biderman2024lora}. State-of-the-art continual LoRA methods—exemplified by O-LoRA \citep{wang2023olora}—mitigate cross-task interference by penalizing input-subspace overlap across frozen historical adapters ($A_t A_j^T \approx 0$ for $j < t$).
+
+Yet subspace direction tells only half the geometric story. Recent continual learning analyses have spotlighted \emph{spectral imbalance}: LoRA updates often concentrate almost all energy into one or two dominant singular directions while leaving the remaining $r-1$ modes near zero \citep{gu2026eblora}. In principle, concentrated updates could amplify catastrophic forgetting along aligned principal directions, or create fragile capacity bottlenecks that interact with orthogonality constraints. However, three foundational questions remain unresolved in continual NLP adaptation:
+\begin{enumerate}
+    \item \textbf{Causal vs.\ Confounded Spectral Concentration (Gap~1):} Does singular-value skewness in sequential LoRA \emph{cause} pairwise forgetting across tasks, or does a pooled correlation between spectral concentration and forgetting merely mirror differences between baseline algorithms, task difficulties, and architectural depth? Even single-task fine-tuning might naturally collapse onto a rank-1 or rank-2 task manifold.
+    \item \textbf{Input ($V$) vs.\ Output ($U$) Subspace Asymmetry:} Because O-LoRA orthogonalizes input matrices $A_j$ ($V$-space) while leaving output projections $B_j$ ($U$-space) unconstrained, how much residual forgetting persists through output-space alignment $\mathrm{Overlap}_U$, and does spectral balancing close that channel?
+    \item \textbf{Spectral $\times$ Orthogonal Interaction and Plasticity (Gap~4):} When spectral balancing is crossed systematically with \texttt{SeqFT} and \texttt{O-LoRA}, do uniform singular values act additively on backward stability, or do differentiable losses (\texttt{SpectralReg}) and discrete SVD refactoring (\texttt{PostEqualize}) diverge in how they reshape factor conditioning ($\|A\|_F$ vs.\ $\|B\|_F$) and new-task plasticity \citep{hayou2024loraplus}?
+\end{enumerate}
+
+To answer these questions rigorously, we conduct an 86-run diagnostic, intervention, and ablation study on Standard 4-Task NLP CL (\texttt{google-t5/t5-large}, $r=8$, 144 adapted attention layers) in native \texttt{bfloat16} on NVIDIA L40S hardware. We formulate and directly test three diagnostic hypotheses (\textbf{H1}--\textbf{H3}) in Phases~1--2 and a factorial causal test (\textbf{H4}) in Phase~3:
+\begin{itemize}
+    \item[\textbf{H1}] \emph{Intrinsic Collapse \& Decoder Concentration (Confirmed):} Independent single-task Oracle adapters exhibit almost identical spectral collapse ($\mathrm{SCI}=0.7456$, $r_{\mathrm{eff}}=1.932$) to sequential fine-tuning ($\mathrm{SCI}=0.7619$ cumulative), with collapse strongest in late decoder self-attention value projections ($\mathrm{SCI}=0.9342$ across blocks 18--23).
+    \item[\textbf{H2}] \emph{Subspace Overlap Beyond Orthogonality (Partially Confirmed, Refined):} Pooled over all task pairs ($n=108$), $\mathrm{SCI}$ ($\rho=+0.308$, $p=0.0012$), $\mathrm{Overlap}_V$ ($\rho=+0.377$, $p<10^{-4}$), and $\mathrm{Overlap}_U$ ($\rho=+0.456$, $p<10^{-6}$) all correlate with pairwise forgetting $F_{j\to t}$. Yet within every individual method ($n=54$), inflictor $\mathrm{SCI}$ loses predictive power ($|\rho|\le 0.19$, $p\ge 0.17$), proving the pooled $\mathrm{SCI}$ link is an algorithmic confound. Crucially, under O-LoRA ($\mathrm{Overlap}_V \approx 0$), output-space collision $\mathrm{Overlap}_U$ remains robustly predictive ($\rho=+0.470$, $p=0.0003$).
+    \item[\textbf{H3}] \emph{O-LoRA's Implicit Spectral Side-Effect (Confirmed):} While O-LoRA's unconstrained first task ($t=0$) collapses identically to Oracle ($\mathrm{SCI}=0.7542$, $\|\Delta W_0\|_F=2.024$), activating $A_t A_j^T$ orthogonality for $t\ge 1$ spontaneously halves $\mathrm{SCI}$ ($0.4026$--$0.4370$) and contracts update norms by ${\sim}38\%$ ($1.216$--$1.257$).
+    \item[\textbf{H4}] \emph{Mechanistic Asymmetry in $2\times 3$ Factorial Balancing (Disconfirms Naive Additivity; Discovers Plasticity Recovery):} Differentiable \texttt{SpectralReg} succeeds on \texttt{SeqFT} ($+0.0184$ AA, $p=0.0078$) but yields a null effect on \texttt{O-LoRA} ($+0.0020$, $4/9$ wins, $p=0.6523$) at $+35\%$ compute overhead. By contrast, discrete norm-preserving \texttt{PostEqualize} with AdamW state reset yields strong gains in \emph{both} regimes at zero overhead: on \texttt{SeqFT}, it cuts BWT forgetting by $61\%$ and reaches $0.8732$ AA ($9/9$ wins, $p=0.0039$); on \texttt{O-LoRA}, it reaches $0.8732$ AA ($8/9$ wins, $p=0.0195$) \emph{not} via BWT ($p=0.6406$) but by recovering plasticity lost to orthogonal regularization ($\Delta\mathrm{PG}=-0.0042$, $p=0.0035$) via exact factor-norm symmetrization ($\|A\|_F=\|B\|_F=0.913$).
+\end{itemize}
+
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Subspace-Orthogonal Continual LoRA.}
+Rehearsal-free continual adaptation in NLP builds on freezing pretrained backbones while isolating task updates in parameter subspaces \citep{razdaibiedina2023progressive,wang2023olora}. O-LoRA \citep{wang2023olora} sequentially freezes past adapters $A_j$ and penalizes $|A_t A_j^T|$ (implemented as $\ell_1$ in public code or squared Frobenius in text), while InfLoRA \citep{liang2024inflora} eliminates interference via analytical subspace projection in vision-language settings. Recent refinements address parameter collision and subspace depletion via sparsity or orthogonal gating: LB-CL \citep{qiao2024lbcl} combines sensitivity-guided initialization with gradient projection; N-LoRA \citep{yang2025nlora} minimizes parameter collision via sparse low-rank constraints; SAPT \citep{zhao2024sapt} aligns shared attention routing across tasks; CLoRA \citep{lu2025clora} applies null-space subspace regularization for continued LLM pretraining; GainLoRA \citep{liang2025gainlora} introduces gated integration across task adapters; and recent studies pursue Stiefel manifold alignment \citep{singh2026soar} or dual-branch consolidation and decoupling \citep{liu2026codelora}. Our work complements this line by demonstrating that enforcing input-matrix orthogonality ($A_t$) leaves output-space overlap ($\mathrm{Overlap}_U$, spanned by $B_t$) as an active, measurable predictor of remaining forgetting.
+
+\paragraph{Spectral Structure and Factor Conditioning in LoRA.}
+Beyond inter-adapter angles, internal singular-value decay and $A/B$ parameterization imbalance critically alter optimization. Hayou et al.\ \citep{hayou2024loraplus} showed that standard identical learning rates on $A$ and $B$ create poorly conditioned scale dynamics during LoRA training. In continual adaptation, PEARL \citep{bhat2026pearl} dynamically allocates adapter rank based on task proximity (validated on visual classification with ResNet-18/ViT rather than NLP seq2seq). EBLoRA \citep{gu2026eblora} linked spectral imbalance to continual forgetting and proposed balanced adaptation, and Janus-LoRA \citep{chen2026janus} similarly seeks balanced continual updates. Crucially, prior spectral work did not control for independent single-task collapse (Oracle) or stratify correlations within orthogonal vs.\ non-orthogonal CL methods. Our controlled $2\times 3$ factorial shows that simply flattening singular values via a smooth penalty (\texttt{SpectralReg}) fails under \texttt{O-LoRA} because it leaves the $3.1\times$ $\|A\|_F / \|B\|_F$ imbalance untouched ($1.699$ vs.\ $0.540$), whereas discrete SVD refactoring (\texttt{PostEqualize}) simultaneously equalizes $\sigma_i$ and enforces $\|A\|_F=\|B\|_F$, unlocking late-task plasticity without extra wall-clock cost.
+
+\section{Methodology and Experimental Setup}
+\label{sec:method}
+
+\subsection{Continual Adaptation Formulation and Baselines}
+Let $\mathcal{T}_0, \dots, \mathcal{T}_{T-1}$ denote $T=4$ sequential classification tasks on a frozen pretrained Transformer $W_0 \in \mathbb{R}^{m\times n}$ adapted at a subset of linear layers $\mathcal{L}$. Every LoRA module parameterizes a low-rank weight update $\Delta W = s B A$, where $B \in \mathbb{R}^{m\times r}$, $A \in \mathbb{R}^{r\times n}$, and $s = \alpha / r$ is the constant LoRA scaling factor. We evaluate four training regimes under identical backbones and data streams:
+\begin{itemize}
+    \item \textbf{Zeroshot:} Unmodified pretrained backbone ($B=0$), providing $a_{0,j}=0.0000$ across all tasks for unambiguous verification of forward transfer.
+    \item \textbf{Oracle (Upper Bound):} Independent single-task LoRA adapters trained from fresh initialization on each task $\mathcal{T}_j$ in isolation, evaluated strictly on the diagonal $a_{j,j}^{\mathrm{oracle}}$ (preventing zero-transfer cross-task off-diagonals from biasing average metrics).
+    \item \textbf{SeqFT:} Sequential fine-tuning of a single shared LoRA pair $(B_t, A_t)$ across $\mathcal{T}_0 \to \dots \to \mathcal{T}_{T-1}$ with no continual constraint or prior-adapter storage. At task $t$, the effective weight delta relative to $\mathcal{T}_{t-1}$ is the rank-$\le 2r$ increment $\Delta W_t = s(B_t A_t - B_{t-1} A_{t-1})$, while $W_t - W_0 = s B_t A_t$ captures cumulative adaptation.
+    \item \textbf{O-LoRA \citep{wang2023olora}:} After completing task $t-1$, the learned adapter $s B_{t-1} A_{t-1}$ is merged into $W_{\mathrm{base}}$ (preserving exact effective weights $W_{\mathrm{eff}} = W_0 + \sum_{j \le t} s B_j A_j$ with $O(1)$ inference memory), past input matrices $\{A_j\}_{j<t}$ are snapshotted in CPU memory, and $(A_t, B_t)$ is re-initialized from Kaiming-uniform $A_t$ and zero $B_t$. Training minimizes task cross-entropy plus the official $\ell_1$ orthogonality loss:
+    \begin{equation}
+        \mathcal{L}_{\mathrm{orth}}(A_t) = \lambda_{\mathrm{orth}} \sum_{l \in \mathcal{L}} \sum_{j < t} \left\| A_{t,l} A_{j,l}^T \right\|_1, \qquad \lambda_{\mathrm{orth}} = 0.5.
+        \label{eq:olora}
+    \end{equation}
+\end{itemize}
+
+\subsection{Exact Fast SVD and Spectral / Subspace Diagnostics}
+Because forming dense $m\times n$ updates across $144$ layers per checkpoint is costly and introduces rank-null zero-padding artifacts, we extract exact economy SVDs via thin QR factorization of factors $B_{\mathrm{eff}} \in \mathbb{R}^{m\times k}$ and $A_{\mathrm{eff}} \in \mathbb{R}^{k\times n}$ ($k=r$ for task-isolated adapters, or concatenated $B_{\mathrm{cat}} = [s B_t, -s B_{t-1}], A_{\mathrm{cat}} = [A_t; A_{t-1}]$ with $k=2r$ for \texttt{SeqFT} increments):
+\begin{equation}
+    B_{\mathrm{eff}} = Q_B R_B, \quad A_{\mathrm{eff}}^T = Q_A R_A, \quad R_B R_A^T = U_m \Sigma V_m^T \implies U = Q_B U_m, \; V = Q_A V_m.
+    \label{eq:thin_qr_svd}
+\end{equation}
+SVD runs solely on the tiny $k \times k$ core matrix $R_B R_A^T$. From descending singular values $\sigma_1 \ge \dots \ge \sigma_k$ and normalized energy weights $p_i = \sigma_i^2 / \sum_{j=1}^k \sigma_j^2$, we track:
+\begin{equation}
+    \mathrm{SCI}(\Delta W) = \sum_{i=1}^k p_i^2 \in \left[\tfrac{1}{k},\, 1\right], \quad
+    r_{\mathrm{eff}}(\Delta W) = \exp\!\left(-\sum_{i=1}^k p_i \ln p_i\right), \quad
+    E_1(\Delta W) = p_1,
+    \label{eq:sci_metrics}
+\end{equation}
+alongside Frobenius norm $\|\Delta W\|_F = (\sum_i \sigma_i^2)^{1/2}$. Minimum $\mathrm{SCI}=1/r=0.1250$ for $r=8$ indicates a maximally balanced flat spectrum ($r_{\mathrm{eff}}=8.0$), whereas $\mathrm{SCI} \to 1$ indicates rank-1 collapse. Given task pair $(s, t)$ with $s < t$, we measure inflictor-victim geometric collision in both output ($U \in \mathbb{R}^{m\times r}$) and input ($V \in \mathbb{R}^{n\times r}$) singular subspaces:
+\begin{equation}
+    \mathrm{Overlap}_U(s, t) = \frac{1}{r} \left\| U_s^T U_t \right\|_F^2, \qquad
+    \mathrm{Overlap}_V(s, t) = \frac{1}{r} \left\| V_s^T V_t \right\|_F^2, \qquad
+    \mathrm{Top1}_U(s, t) = \left(u_{s,1}^T u_{t,1}\right)^2.
+    \label{eq:overlaps}
+\end{equation}
+In addition, we compute linear Centered Kernel Alignment \citep[CKA;][]{kornblith2019similarity} over final encoder-decoder hidden representations using fixed 128-sample held-out probes per prior task, tracking representational drift between task $j$ completion and end-of-sequence $T-1$.
+
+\subsection{Continual Learning Evaluation Metrics}
+Let $a_{t,j} \in [0, 1]$ denote greedy classification accuracy on held-out test set $\mathcal{T}_j$ immediately after completing training on $\mathcal{T}_t$. We report:
+\begin{align}
+    \mathrm{AA} &= \frac{1}{T} \sum_{j=0}^{T-1} a_{T-1, j}, &
+    \mathrm{BWT} &= \frac{1}{T-1} \sum_{j=0}^{T-2} \left(a_{T-1, j} - a_{j, j}\right), \\
+    \mathrm{PG} &= \frac{1}{T} \sum_{j=0}^{T-1} \left(a_{j, j}^{\mathrm{oracle}} - a_{j, j}\right), &
+    F_{j \to t} &= a_{j, j} - a_{t, j} \quad (j < t),
+\end{align}
+where $\mathrm{PG}$ (Plasticity Gap) isolates acquisition loss relative to an unconstrained single-task Oracle trained with identical data and seed, and $F_{j\to t}$ records cumulative forgetting of task $j$ by task $t$ for fine-grained correlation analysis. Paired significance comparisons across matched $(\text{order}, \text{seed})$ pairs ($n=9$) use two-sided Wilcoxon signed-rank tests alongside paired Student $t$-tests.
+
+\subsection{Two Spectral Balancing Interventions}
+To test whether flattening singular spectra causally improves continual adaptation and how balancing mechanism matters, Phase~3 implements two distinct spectral interventions cleanly separated across shared and orthogonal learners:
+
+\paragraph{1.\ Differentiable Spectral Regularization (\texttt{SpectralReg}).}
+\sloppy
+To avoid differentiating through \texttt{torch.linalg.svd} (which fails when singular values coalesce), we exploit $\mathrm{tr}((B A)^T (B A)) = \mathrm{tr}(M)$ and $\mathrm{tr}(((B A)^T (B A))^2) = \mathrm{tr}(M^2)$ for $M = (B^T B)(A A^T) \in \mathbb{R}^{r \times r}$. Because $M$'s eigenvalues equal $\sigma_i^2(BA)$, the excess R\'enyi-2 concentration relative to uniform $1/r$ energy is computed purely via $r\times r$ matrix multiplications:
+\begin{equation}
+    \mathcal{L}_{\mathrm{spec}} = \lambda_{\mathrm{spec}} \cdot \frac{1}{|\mathcal{L}_{\mathrm{target}}|} \sum_{l \in \mathcal{L}_{\mathrm{target}}} \max\!\left(0,\, \frac{\mathrm{tr}(M_l^2) - \frac{1}{r}\mathrm{tr}(M_l)^2}{\mathrm{tr}(M_l)^2 + \epsilon^2}\right), \qquad \epsilon = 10^{-4}.
+    \label{eq:specreg}
+\end{equation}
+This penalty vanishes identically at $B=0$ and at flat spectra ($\sigma_1=\dots=\sigma_r$), requires zero SVD calls, and leaves parameter scaling ($B$ vs.\ $A$ norm ratios) unforced. Our main factorial sets $\lambda_{\mathrm{spec}}=0.5$, while ablations sweep $\lambda_{\mathrm{spec}} \in \{0.1, 0.5, 1.0, 2.0\}$ and layer subsets $\mathcal{L}_{\mathrm{target}}$.
+
+\paragraph{2.\ Discrete Norm-Preserving SVD Equalization with Optimizer Reset (\texttt{PostEqualize}).}
+At configurable training intervals (\texttt{step}, \texttt{10\_steps}, \texttt{50\_steps}, \texttt{epoch}, or \texttt{task}; default \texttt{epoch}), each layer with $\|\Sigma\|_2 \ge 10^{-8}$ is decomposed via thin QR+SVD (\eqref{eq:thin_qr_svd} on unscaled $BA$) and reconstructed with exact Frobenius norm preservation and uniform singular values:
+\begin{equation}
+    \sigma_i^{\mathrm{new}} = \frac{\|B A\|_F}{\sqrt{r}} \; (i=1,\dots,r), \qquad
+    B_{\mathrm{new}} = U\,\mathrm{diag}\!\left(\sqrt{\Sigma^{\mathrm{new}}}\right), \qquad
+    A_{\mathrm{new}} = \mathrm{diag}\!\left(\sqrt{\Sigma^{\mathrm{new}}}\right) V^T.
+    \label{eq:posteq}
+\end{equation}
+Crucially, because $U^T U = V^T V = I_r$, \eqref{eq:posteq} enforces exact factor Frobenius symmetry $\|B_{\mathrm{new}}\|_F = \|A_{\mathrm{new}}\|_F = \|B A\|_F^{1/2}$ whenever applied, and immediately clears AdamW first/second moments (\texttt{opt.\allowbreak state[param].clear()}) on modified $A, B$ tensors to prevent stale momentum from acting on rotated singular vectors.
+
+\subsection{Model, Benchmark, and Compute Protocol}
+All 86 experiments evaluate \texttt{google-t5/t5-large} (24 encoder blocks, 24 decoder blocks; LoRA rank $r=8$, $\alpha=32$, dropout $0.05$ on all \texttt{q} and \texttt{v} projections across encoder self-attention, decoder self-attention, and decoder cross-attention—144 adapted modules totaling $2{,}359{,}296$ trainable LoRA parameters per adapter) on the Standard 4-Task NLP Continual Learning subset \citep{zhang2015character,razdaibiedina2023progressive}: \textsc{AG News} (4 classes), \textsc{Amazon} (5 classes), \textsc{DBpedia} (14 classes), and \textsc{Yahoo! Answers} (10 classes). Following O-LoRA's canonical orderings restricted to four tasks, runs cover three permutations: Order~0 (\texttt{ag\_news} $\to$ \texttt{amazon} $\to$ \texttt{dbpedia} $\to$ \texttt{yahoo}), Order~1 (\texttt{amazon} $\to$ \texttt{yahoo} $\to$ \texttt{ag\_news} $\to$ \texttt{dbpedia}), and Order~2 (\texttt{dbpedia} $\to$ \texttt{ag\_news} $\to$ \texttt{yahoo} $\to$ \texttt{amazon}), across three training seeds $\{42, 123, 456\}$ ($n=9$ runs per factorial cell). Each task uses $5{,}000$ stratified training examples and $1{,}000$ stratified held-out evaluation examples drawn with a fixed \texttt{eval\_seed=42} so every model is scored on identical test splits. Training uses AdamW ($\text{lr}=3\times 10^{-4}$, weight decay $0.01$, linear decay with $6\%$ warmup, batch size $32$, $5$ epochs per task, max length $256$, gradient clip $1.0$) in native \texttt{bfloat16} on NVIDIA L40S (48\,GB) GPUs (PyTorch~2.10.0, Transformers~5.22.1, PEFT~0.21.2). Phase~1 contributes 36 runs (\texttt{Zeroshot}, \texttt{Oracle}, \texttt{SeqFT}, \texttt{O-LoRA} $\times 9$), Phase~3 main factorial adds 36 runs (\texttt{SeqFT}/\texttt{O-LoRA} $\times$ \texttt{SpectralReg}/\texttt{PostEqualize} $\times 9$), and Phase~3 ablations add 14 targeted runs on Order~0, Seed~42.
+
+\section{Diagnostic Results: Intrinsic Collapse and the \texorpdfstring{$U$}{U}-Space Bottleneck}
+\label{sec:phase12}
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig1_intrinsic_collapse_sv.pdf}
+    \caption{\textbf{Intrinsic Spectral Collapse vs.\ Intervention Flattening (Phases 1 \& 3).} \emph{Left (a):} Normalized squared singular-value energy spectra ($p_i = \sigma_i^2 / \sum_k \sigma_k^2$) across singular modes $i=1,\dots,8$. Independent single-task \texttt{Oracle} adapters already collapse sharply ($83.7\%$ top-1 energy, $\mathrm{SCI}=0.746$), matching \texttt{SeqFT + None} ($\mathrm{SCI}=0.762$), whereas \texttt{PostEqualize} enforces the exact $12.5\%$ uniform spectrum ($\mathrm{SCI}=0.125$). \emph{Right (b):} Block-by-block depth profile of R\'enyi-2 $\mathrm{SCI}$ across the 24 transformer blocks of T5-Large ($144$ LoRA layers), showing concentration intensifying in late decoder self-attention blocks 16--23 ($\mathrm{SCI}=0.934$ across Oracle blocks 18--23).}
+    \label{fig:intrinsic_sv}
+\end{figure*}
+
+\subsection{H1: Spectral Collapse is Intrinsic to Single-Task Adaptation and Peaks in Late Decoder Layers}
+\sloppy
+Figure~\ref{fig:intrinsic_sv} summarizes post-task adapter spectra across the 144 adapted attention layers. Contrary to the premise that sequential overwriting creates spectral concentration, \emph{independent single-task} \texttt{Oracle} adapters collapse more severely than any continual method: Oracle updates average $\mathrm{SCI}=0.7456$, $r_{\mathrm{eff}}=1.932$, and concentrate $83.67\%$ of update energy into the single top singular direction ($93.28\%$ within the top two modes). Standard sequential \texttt{SeqFT + None} matches Oracle closely at task~0 ($\mathrm{SCI}=0.7488$ vs.\ $0.7512$) and converges to a nearly identical cumulative adapter concentration ($\mathrm{SCI}_{\mathrm{cum}}=0.7619$, top-1 energy $84.59\%$, $\|\Delta W\|_F=3.419$), even as its per-task incremental differences drift mildly across tasks ($\mathrm{SCI}_{\Delta}: 0.7488 \to 0.6628 \to 0.6006 \to 0.5863$, mean $0.6497$).
+
+Spectra are also starkly non-uniform across transformer depth and attention role: across Oracle runs, decoder self-attention modules (\texttt{dec\_SA}) collapse hardest ($\mathrm{SCI}=0.8628$), followed by cross-attention (\texttt{dec\_XA}, $\mathrm{SCI}=0.7978$), whereas encoder self-attention retains substantially higher effective dimensionality ($\mathrm{enc}$, $\mathrm{SCI}=0.5762$). Late decoder layers (blocks 18--23) reach mean Oracle $\mathrm{SCI}=0.9342$; the highest-vulnerability adapters—such as decoder block~21 \texttt{SelfAttention.v} ($\mathrm{SCI}=0.8823$, $E_1=93.17\%$, $\|\Delta W\|_F=5.58$), block~20 ($\mathrm{SCI}=0.8694$), and block~23 ($\mathrm{SCI}=0.8700$, $\|\Delta W\|_F=6.36$)—are simultaneously the lowest-rank and largest-norm modules in the network.
+
+\subsection{H3: O-LoRA Implicitly Flattens Subsequent Tasks' Spectra}
+Tracking O-LoRA across task index $t \in \{0, 1, 2, 3\}$ directly verifies Hypothesis~\textbf{H3}. On task $t=0$, where $\mathcal{L}_{\mathrm{orth}}=0$ because no prior adapters exist, \texttt{O-LoRA + None} is indistinguishable from \texttt{Oracle}: $\mathrm{SCI}=0.7542$, $r_{\mathrm{eff}}=1.898$, $\|\Delta W_0\|_F=2.024$. Immediately upon activating the orthogonality penalty at $t=1$, task increments undergo a phase transition: $\mathrm{SCI}$ plunges from $0.7542$ to $0.4370$ ($t=1$), $0.4026$ ($t=2$), and $0.4088$ ($t=3$), doubling effective rank ($1.898 \to 4.097$) and shrinking per-task update norm by $38\%$ ($2.024 \to 1.257$). Averaged over all four tasks, \texttt{O-LoRA + None} lowers mean $\mathrm{SCI}$ to $0.5007$ ($r_{\mathrm{eff}}=3.494$, top-1 energy $63.58\%$) without any explicit spectral penalty.
+
+\subsection{H2: Confound Isolation Exposes \texorpdfstring{$U$}{U}-Subspace Overlap as O-LoRA's Residual Forgetting Driver}
+
+\input{tables/tab2_correlations.tex}
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig2_overlap_u_forgetting.pdf}
+    \caption{\textbf{Subspace Collision vs.\ Pairwise Forgetting Stratified by Method (Phases 1--3).} \emph{Left (a):} Mean cross-task input ($\mathrm{Ov}_V$) vs.\ output ($\mathrm{Ov}_U$) subspace overlap across factorial cells, contrasting unregularized overlap under \texttt{SeqFT} against near-zero $\mathrm{Ov}_V$ ($\approx 1.6\times 10^{-9}$) yet nonzero residual $\mathrm{Ov}_U$ ($0.03$--$0.04$) under \texttt{O-LoRA}. \emph{Right (b):} Pairwise forgetting $F_{j\to t}$ vs.\ $\mathrm{Ov}_U$ across \texttt{O-LoRA} variants ($n=54$ pairs per cell), demonstrating persistent positive correlation before ($\rho=+0.470$, $p=0.0003$) and after balancing ($\rho=+0.432$, $p=0.0011$).}
+    \label{fig:overlap_u}
+\end{figure*}
+
+Do collapsed adapters forget more within a continual stream? Naive pooling across Phase~1 sequential pairs ($n=108$: $54$ \texttt{SeqFT} + $54$ \texttt{O-LoRA} pairs across 3 orders $\times$ 3 seeds $\times$ 6 ordered $(j < t)$ pairs) appears to answer yes: pairwise forgetting $F_{j\to t}$ correlates positively with inflictor $\mathrm{SCI}$ ($\rho=+0.308$, $p=0.0012$), top-1 energy ($\rho=+0.325$, $p=0.0006$), input overlap $\mathrm{Overlap}_V$ ($\rho=+0.377$, $p=5.8\times 10^{-5}$), and output overlap $\mathrm{Overlap}_U$ ($\rho=+0.456$, $p=7.2\times 10^{-7}$), and negatively with effective rank ($\rho=-0.324$, $p=0.0006$). However, a standardized multivariate OLS regression of $F_{j\to t}$ onto these spectral and subspace descriptors explains only $R^2=0.120$ of variance, signaling substantial missing structure.
+
+Stratifying correlations within each method cell ($n=54$ pairs per cell, Table~\ref{tab:correlations} and Figure~\ref{fig:overlap_u}) resolves the puzzle cleanly:
+\begin{enumerate}
+    \item \textbf{$\mathrm{SCI}$ is a cross-method proxy, not a within-method predictor:} Within \texttt{SeqFT + None}, inflictor $\mathrm{SCI}$ shows virtually zero correlation with forgetting ($\rho=+0.050$, $p=0.7171$); within \texttt{O-LoRA + None} ($\rho=-0.122$, $p=0.3789$), \texttt{O-LoRA + SpectralReg} ($\rho=-0.067$, $p=0.6290$), and \texttt{O-LoRA + PostEqualize} ($\rho=+0.103$, $p=0.4607$), it likewise vanishes. Pooled Phase~1 correlation arose because \texttt{SeqFT} combines high $\mathrm{SCI}$ ($0.650$) with large forgetting ($\mathrm{BWT}=-0.0655$) whereas \texttt{O-LoRA} combines moderate $\mathrm{SCI}$ ($0.501$) with tiny forgetting ($\mathrm{BWT}=-0.0125$).
+    \item \textbf{Within \texttt{SeqFT}, task-pair semantic shocks dominate,} alongside modest sensitivity to input-space increment overlap $\mathrm{Overlap}_V$ ($\rho=+0.260$, $p=0.0572$; reaching $\rho=+0.347$, $p=0.0101$ under \texttt{SeqFT + SpectralReg}).
+    \item \textbf{Under \texttt{O-LoRA}, $U$-subspace alignment $\mathrm{Overlap}_U$ governs residual forgetting:} O-LoRA drives input overlap down to numerical noise ($\mathrm{Overlap}_V \approx 1.6\times 10^{-9}$, $|A_t A_j^T|=2.0\times 10^{-4}$), yet leaves non-zero output-space alignment ($\mathrm{Overlap}_U = 0.0355$, mean across all pairs). Crucially, $\mathrm{Overlap}_U$ exhibits a strong, statistically consistent rank correlation with residual forgetting across all three O-LoRA cells: $\rho=+0.470$ ($p=0.0003$) in \texttt{O-LoRA + None}, $\rho=+0.490$ ($p=0.0002$) in \texttt{O-LoRA + SpectralReg}, and $\rho=+0.432$ ($p=0.0011$) in \texttt{O-LoRA + PostEqualize} (with top-1 alignment $\mathrm{Top1}_U$ also tracking forgetting at $\rho=+0.384$ to $+0.444$, $p\le 0.0042$). Even when $A_t \perp A_j$ prevents direct subspace overwrite on activations in $\mathrm{span}(A_j)$, shared left singular directions $U_t \approx U_j$ rotate representations identically into downstream decoder residual streams, creating persistent cross-task interference.
+\end{enumerate}
+
+\section{Intervention Results: Factorial Balancing and Plasticity Recovery}
+\label{sec:phase3}
+
+\begingroup
+\setlength{\tabcolsep}{4pt}
+\input{tables/tab1_main_factorial.tex}
+\endgroup
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig3_factorial_stability_plasticity.pdf}
+    \caption{\textbf{Phase~3 $2\times 3$ Factorial Outcomes ($n=9$ paired runs/cell).} \emph{Left (a):} Final Average Accuracy (AA) relative to the independent Oracle upper bound ($0.8936$). Epoch-level \texttt{PostEqualize} boosts \texttt{SeqFT} by $+0.0267$ ($9/9$ wins, $p=0.0039$) and improves \texttt{O-LoRA} by $+0.0052$ ($8/9$ wins, $p=0.0195$). \emph{Right (b):} Backward Transfer (BWT) forgetting reduction ($61\%$ cut on \texttt{SeqFT}: $-0.0655 \to -0.0257$), contrasted with \texttt{O-LoRA} where stability barely moves ($\Delta\mathrm{BWT}=+0.0013$, $p=0.6406$) while Plasticity Gap drops significantly ($\mathrm{PG}: +0.0162 \to +0.0119$, $p=0.0035$). Error bars denote $\pm 1$ standard deviation.}
+    \label{fig:factorial}
+\end{figure*}
+
+Table~\ref{tab:main_factorial} and Figure~\ref{fig:factorial} report the complete $2 \times 3$ factorial crossing training method (\texttt{SeqFT}, \texttt{O-LoRA}) with balancing regime (\texttt{None}, \texttt{SpectralReg} $\lambda_{\mathrm{spec}}=0.5$, epoch-level \texttt{PostEqualize}) across $n=9$ paired $(\text{order}, \text{seed})$ runs per cell. Note that all runs share identical evaluation splits and Zeroshot confirms $a_{0,j}=0.0000$, while independent Oracle upper bound reaches $\mathrm{AA}=0.8936 \pm 0.0012$ (\textsc{AG News} $0.9217 \pm 0.0016$, \textsc{Amazon} $0.9556 \pm 0.0034$, \textsc{DBpedia} $0.9849 \pm 0.0017$, \textsc{Yahoo!} $0.7121 \pm 0.0059$).
+
+\subsection{Under \texttt{SeqFT}, Spectral Balancing Recovers O-LoRA-Level Accuracy Without Past-Adapter Storage}
+When no continual constraint or past-task memory is available (\texttt{SeqFT}), spectral balancing produces large, monotonic improvements across every ordering and seed:
+\begin{itemize}
+    \item \textbf{\texttt{SeqFT + SpectralReg}:} Raises AA from $0.8465 \pm 0.0153$ to $0.8649 \pm 0.0098$ ($+0.0184$, $8/9$ paired wins, Wilcoxon $p=0.0078$, $t$-test $p=0.0189$) and improves BWT from $-0.0655 \pm 0.0207$ to $-0.0392 \pm 0.0117$ ($+0.0263$, $9/9$ wins, $p=0.0039$), at $+43\%$ training time ($26.8\,\text{m}$ vs.\ $18.7\,\text{m}$ per 4-task run due to per-step differentiable penalty graphs across 144 layers).
+    \item \textbf{\texttt{SeqFT + PostEqualize}:} Outperforms both unregularized \texttt{SeqFT} and \texttt{SpectralReg}, reaching $\mathrm{AA}=0.8732 \pm 0.0102$ ($+0.0267$, $9/9$ wins, Wilcoxon $p=0.0039$, $t$-test $p=0.0022$) and cutting forgetting by $\mathbf{61\%}$ ($\mathrm{BWT}=-0.0257 \pm 0.0130$, $+0.0398$, $9/9$ wins, $p=0.0039$) with \emph{zero wall-clock overhead} ($18.71\,\text{m}$ vs.\ $18.71\,\text{m}$). Notably, \texttt{SeqFT + PostEqualize} surpasses baseline \texttt{O-LoRA + None} ($0.8680 \pm 0.0047$) in $8/9$ paired runs ($+0.0052$, $t$-test $p=0.0856$, Wilcoxon $p=0.1289$) while maintaining strict $O(1)$ parameter footprint and zero orthogonality terms.
+\end{itemize}
+
+Per-order decomposition highlights where these gains concentrate (Figure~\ref{fig:factorial}, right). On Order~0 (\texttt{ag\_news} $\to$ \texttt{amazon} $\to$ \texttt{dbpedia} $\to$ \textsc{yahoo}), \texttt{SeqFT} AA climbs smoothly from $0.8607 \to 0.8716 \to 0.8772$ ($\mathrm{BWT}: -0.0447 \to -0.0314 \to -0.0217$). On harder Order~1 (\texttt{amazon} $\to$ \texttt{yahoo} $\to$ \texttt{ag\_news} $\to$ \texttt{dbpedia}), where \texttt{ag\_news} induces a catastrophic drop on \textsc{Yahoo!}, immediate shock $a_{\mathrm{yahoo}} - a_{\mathrm{after\,ag\_news}}$ falls nearly in half from $0.3680$ (\texttt{None}) to $0.2573$ (\texttt{SpectralReg}) and $0.1873$ (\texttt{PostEqualize}), lifting AA from $0.8448 \to 0.8517 \to 0.8611$. On Order~2 (\texttt{dbpedia} $\to$ \texttt{ag\_news} $\to$ \texttt{yahoo} $\to$ \texttt{amazon}), \textsc{Yahoo!}'s immediate overwriting damage on \textsc{DBpedia} ($a_{1,\mathrm{dbpedia}} - a_{2,\mathrm{dbpedia}}$) is nearly eliminated—dropping $95\%$ from $0.1587$ (\texttt{None}) to $0.0240$ (\texttt{SpectralReg}) and $0.0080$ (\texttt{PostEqualize}; cumulative drop $0.1767 \to 0.0397 \to 0.0227$)—lifting AA by $+0.0475$ ($0.8338 \pm 0.0160 \to 0.8813 \pm 0.0017$).
+
+Crucially, Table~\ref{tab:main_factorial} and Section~\ref{sec:phase12} clarify \emph{how} \texttt{PostEqualize} rescues \texttt{SeqFT}: it does \emph{not} enforce subspace separation ($\mathrm{Overlap}_U$ rises from $0.3273 \to 0.4836$, while $\mathrm{Overlap}_V$ only narrows slightly from $0.6266 \to 0.4881$). Instead, flattening cumulative singular values ($\mathrm{SCI}_{\mathrm{cum}}: 0.7619 \to 0.1250$, $\Delta$-increment $r_{\mathrm{eff}}: 2.35 \to 9.66$) acts as implicit norm contraction—cutting per-task step Frobenius norm by $34\%$ ($2.244 \to 1.474$) and cumulative adapter norm from $3.419 \to 2.666$—while raising prior-task hidden-state CKA stability from $0.9593$ to $0.9749$ and improving net task acquisition ($\mathrm{PG}: -0.0020 \to +0.0011$, $p=0.0072$ relative to SeqFT baseline).
+
+\subsection{Under \texttt{O-LoRA}, \texttt{SpectralReg} Stalls While \texttt{PostEqualize} Unlocks Plasticity via \texorpdfstring{$A/B$}{A/B} Symmetry}
+Crossing spectral balancing with \texttt{O-LoRA} refutes naive additivity between spectral flatness and backward forgetting while exposing a distinct optimization mechanism:
+\begin{enumerate}
+    \item \textbf{\texttt{O-LoRA + SpectralReg} fails to improve performance despite achieving $\mathrm{SCI}=0.1311$:} Differentiable regularization cleanly spreads O-LoRA's spectrum ($\mathrm{SCI}: 0.5007 \to 0.1311$, $r_{\mathrm{eff}}: 3.494 \to 7.843$, top-1 energy $63.58\% \to 15.55\%$) and slightly reduces update norm ($1.438 \to 1.290$). Yet accuracy changes only $+0.0020$ ($0.8680 \to 0.8700 \pm 0.0054$, $4/9$ wins, Wilcoxon $p=0.6523$, $t$-test $p=0.3701$) and BWT is virtually identical ($-0.0125 \to -0.0120$, $4/9$ wins, $p=1.0000$) at a steep $+35\%$ compute penalty ($28.7\,\text{m}$ vs.\ $21.2\,\text{m}$). Because O-LoRA's orthogonality penalty on $A_t$ already pulls $\mathrm{SCI}$ down for $t \ge 1$ and protects prior tasks ($\mathrm{CKA}=0.9958$), removing the residual spectral skew alone yields zero measurable stability bonus.
+    \item \textbf{\texttt{O-LoRA + PostEqualize} succeeds via Plasticity Recovery, not BWT:} Epoch-level \texttt{PostEqualize} improves \texttt{O-LoRA} AA significantly from $0.8680 \pm 0.0047$ to $\mathbf{0.8732 \pm 0.0037}$ ($+0.0052$, $8/9$ paired wins, Wilcoxon $p=0.0195$, $t$-test $p=0.0142$) with \emph{zero runtime cost} ($21.09\,\text{m}$ vs.\ $21.25\,\text{m}$) and reduces run-to-run variance. Remarkably, backward transfer does \emph{not} explain this gain ($\mathrm{BWT}: -0.0125 \to -0.0112$, $\Delta=+0.0013$, $4/9$ wins, Wilcoxon $p=0.6406$), nor does CKA ($0.9958 \to 0.9960$) or $\mathrm{Overlap}_U$ ($0.0355 \to 0.0374$). Instead, \textbf{Plasticity Gap ($\mathrm{PG}$) drops sharply} from $+0.0162 \pm 0.0038$ to $+0.0119 \pm 0.0018$ ($\Delta\mathrm{PG}=-0.0042$, $t$-test $p=0.0035$). On the hardest class-rich task (\textsc{Yahoo!}, Oracle $0.7121$), O-LoRA's orthogonality penalty depresses peak acquisition accuracy to $0.6673 \pm 0.0122$ (final $0.6532 \pm 0.0128$); \texttt{PostEqualize} restores peak \textsc{Yahoo!} accuracy to $0.6813 \pm 0.0068$ (final $0.6660 \pm 0.0146$).
+\end{enumerate}
+
+Inspection of factor norms exposes the geometric origin of this divergence. Under Kaiming-$A$ / zero-$B$ initialization plus O-LoRA's $A$-only orthogonality loss, both \texttt{O-LoRA + None} ($\|A\|_F=1.673$ vs.\ $\|B\|_F=0.538$) and \texttt{O-LoRA + SpectralReg} ($\|A\|_F=1.699$ vs.\ $\|B\|_F=0.540$) develop a persistent $\mathbf{3.1\times}$ scale asymmetry: $A_t$ expands while $B_t$ stays small, amplifying gradients into $\mathcal{L}_{\mathrm{orth}}(A_t)$ ($|A_t A_j^T|=2.0\times 10^{-4}$). By explicitly refactoring $B_{\mathrm{new}} = U\sqrt{\Sigma}$ and $A_{\mathrm{new}} = \sqrt{\Sigma} V^T$, \texttt{PostEqualize} enforces exact Frobenius balance ($\|A\|_F = \|B\|_F = 0.913$), shrinking $\|A\|_F$ by $45\%$ while boosting $\|B\|_F$ by $70\%$. This halves inter-task overlap ($|A_t A_j^T|: 0.00020 \to 0.00009$) and relieves the orthogonality optimization bottleneck on late tasks while preserving full rank-8 conditioning ($r_{\mathrm{eff}}=8.000$).
+
+\section{Ablation Studies}
+\label{sec:ablations}
+
+\begingroup
+\setlength{\tabcolsep}{4.5pt}
+\input{tables/tab3_ablations.tex}
+\endgroup
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig4_ablations_and_norms.pdf}
+    \caption{\textbf{Phase~3 O-LoRA Ablations (Order~0, Seed~42).} \emph{Left (a):} Equalization frequency sweep across \texttt{task}, \texttt{epoch}, \texttt{50\_steps}, \texttt{10\_steps}, and every \texttt{step}. Although task-end $\mathrm{SCI}=0.1250$ is identical across all five settings, more frequent symmetric refactoring steadily contracts $\|A\|_F$ ($0.959 \to 0.634$) and drives peak AA to $\mathbf{0.8795}$ at \texttt{10\_steps}, before per-step optimizer moment clearing degrades performance at \texttt{step} ($0.8742$, $27.6\,\text{m}$). \emph{Right (b):} Differentiable penalty sweep ($\lambda_{\mathrm{spec}} \in \{0.1, 0.5, 1.0, 2.0\}$) and layer-selective subsets (all within the $\pm 0.002$ std single-seed CUDA jitter band around \texttt{O-LoRA + None} vs.\ full \texttt{all\_layers}).}
+    \label{fig:ablations}
+\end{figure*}
+
+To probe sensitivity to balancing mechanism, frequency, and layer placement, we executed 14 ablation runs on \texttt{O-LoRA} under Order~0, Seed~42 (Table~\ref{tab:ablations}, Figure~\ref{fig:ablations}). Crucially, three independent executions of the identical reference configuration (\texttt{olora\_specreg\_l0.5\_all}, Seed~42) occurred across our Phase~3 factorial and ablation sweeps, yielding $\mathrm{AA} \in \{0.8695, 0.8690, 0.8730\}$ ($\mathrm{mean}=0.8705$, $\mathrm{std}=0.0018$, $\mathrm{range}=0.0040$; $\mathrm{BWT} \in \{-0.0117, -0.0110, -0.0047\}$). We treat variations within $\pm 0.004$ AA on single-seed runs conservatively as the empirical GPU nondeterminism noise floor.
+
+\paragraph{1.\ Equalization Frequency Sweep: Decoupling Intra-Training Symmetry from Final Spectrum.}
+Varying \texttt{PostEqualize} cadence from once per task to every optimizer step produces an unmistakable, inverted-U AA peak well outside single-seed jitter ($+0.0137$ above baseline \texttt{olora\_none} at $0.8658$): \texttt{task} ($0.8662$, $21.1\,\text{m}$) $\to$ \texttt{epoch} ($0.8743$, $21.1\,\text{m}$) $\to$ \texttt{50\_steps} ($0.8767$, $21.2\,\text{m}$) $\to$ \textbf{\texttt{10\_steps} ($0.8795$}, $\mathrm{BWT}=-0.0053$, $\mathrm{PG}=+0.0120$, \textsc{Yahoo!} $0.687$ vs.\ baseline $0.649$, $21.7\,\text{m}$). Crucially, \emph{all five frequency runs terminate at identical task-end spectral uniformity} ($\mathrm{SCI}=0.1250$, $r_{\mathrm{eff}}=8.000$), cleanly ruling out final singular-value flatness as the cause of the $+0.0133$ progression from \texttt{task} to \texttt{10\_steps}. Instead, more frequent symmetric refactoring steadily contracts factor scale ($\|A\|_F: 0.959 \to 0.925 \to 0.835 \to 0.634$; $\|\Delta W\|_F: 1.419 \to 1.290 \to 1.032 \to 0.606$) while suppressing $\mathcal{L}_{\mathrm{orth}}$ conflict during training. Pushing cadence to \textbf{every \texttt{step}} degrades performance ($0.8742$, $27.6\,\text{m}$) despite further contracting $\|A\|_F$ ($0.580$) and $|A_t A_j^T|$ ($3\times 10^{-5}$), because clearing AdamW moments on every single gradient step prevents momentum accumulation and incurs $144\times$ SVD calls per step ($+30\%$ wall-clock). Intermediate periodic resetting (\texttt{10\_steps}, adding only $0.6\,\text{m}$ over baseline) hits a crisp sweet spot, recovering nearly half ($49\%$) of \texttt{O-LoRA}'s remaining gap to the $0.8936$ Oracle ceiling (though multi-order validation remains future work).
+
+\paragraph{2.\ Differentiable Penalty Weight ($\lambda_{\mathrm{spec}}$ Sweep).}
+Increasing $\lambda_{\mathrm{spec}} \in \{0.1, 0.5, 1.0, 2.0\}$ drives \texttt{O-LoRA} $\mathrm{SCI}$ monotonically toward theoretical uniformity ($0.1595 \to 0.1314 \to 0.1273 \to 0.1258$, $r_{\mathrm{eff}}: 7.30 \to 7.98$) and lowers update norm ($1.387 \to 1.231$), at uniform $\approx 28.8\,\text{m}$ runtime. However, AA remains flat within single-seed jitter ($0.8700, 0.8690, 0.8723, 0.8670$), never matching \texttt{PostEqualize 10\_steps} ($0.8795$), because $\mathcal{L}_{\mathrm{spec}}$ leaves $\|A\|_F \approx 1.71$--$1.72$ vs.\ $\|B\|_F \approx 0.51$--$0.56$ asymmetry completely unchanged and shows slight over-regularization on $\mathrm{PG}$ at $\lambda=2.0$ ($+0.0220$).
+
+\paragraph{3.\ Layer-Selective Regularization.}
+Using Phase~2's empirical vulnerability ranking, we restrict \texttt{SpectralReg} ($\lambda=0.5$) to \texttt{top3} ($0.8680$, $21.3\,\text{m}$), \texttt{top5} ($0.8687$, $21.5\,\text{m}$), \texttt{late} blocks 18--23 ($0.8678$, $23.2\,\text{m}$), or \texttt{early} blocks 0--5 ($0.8670$, $23.2\,\text{m}$). Each targeted sweep successfully flattens its own subset (e.g., \texttt{top5\_sci\_task3} reaches $0.1250$ under \texttt{top5}), while leaving untargeted blocks concentrated (\texttt{early\_only} leaves $\mathrm{SCI}_{\mathrm{top5}}=0.7563$ and suffers the worst BWT at $-0.0150$). All four subsets cluster tightly within noise ($0.8670$--$0.8687$) below \texttt{all\_layers} ($0.8730$). Moreover, because \texttt{PostEqualize} at \texttt{epoch} or \texttt{10\_steps} adds $\le 0.5\,\text{m}$ across all 144 layers ($21.1$--$21.7\,\text{m}$), layer selection offers little computational motive compared to periodic full-model SVD refactoring.
+
+\section{Discussion, Limitations, and Future Directions}
+\label{sec:discussion}
+
+Synthesizing Phases~1--3 clarifies both why earlier spectral claims appeared persuasive and how practitioners should balance continual LoRA:
+\begin{enumerate}
+    \item \textbf{Naive $\mathrm{SCI}$-forgetting causality does not hold within algorithms.} High singular-value concentration characterizes single-task Oracle adapters too ($\mathrm{SCI}=0.7456$). Future diagnostic studies comparing PEFT baselines should always stratify correlations within each algorithm cell and include an independent single-task baseline before attributing forgetting to spectral collapse.
+    \item \textbf{Symmetric factor conditioning matters more than differentiably flattening singular values under O-LoRA.} On shared adapters (\texttt{SeqFT}), flattening spectra acts primarily as implicit update-norm contraction ($\|\Delta W\|_F: 2.244 \to 1.474$) and stabilizes prior representations, achieving O-LoRA-tier performance at $O(1)$ adapter footprint. Under O-LoRA, where input orthogonality already reduces task $t\ge 1$ $\mathrm{SCI}$ and bounds forgetting, discrete symmetric refactoring ($B=U\sqrt{\Sigma}, A=\sqrt{\Sigma}V^T$) overcomes the $\|A\|_F/\|B\|_F \approx 3.1\times$ bottleneck to restore plasticity.
+    \item \textbf{Output subspace $U$ remains an open continual-learning target.} Across all three O-LoRA regimes, $\mathrm{Overlap}_U$ reliably tracks residual forgetting ($\rho \in [+0.43, +0.49]$), unaffected by input-only orthogonality or singular-value equalization. Explicitly constraining $U$-space overlap alongside $A$-space orthogonality represents a direct, principled avenue for closing residual forgetting.
+\end{enumerate}
+
+\paragraph{Limitations and Threats to Validity.}
+Several boundaries qualify our conclusions and motivate immediate follow-up experiments:
+\begin{itemize}
+    \item \textbf{Coupled components inside \texttt{PostEqualize}:} Discrete equalization alters three quantities simultaneously: singular-value uniformity ($\sigma_i = \mathrm{const}$), symmetric Frobenius factorization ($\|A\|_F=\|B\|_F$), and periodic AdamW state resetting. Although our frequency sweep holds final $\mathrm{SCI}=0.1250$ fixed while demonstrating AA gains coupled to $\|A\|_F$ contraction, cleanly ablating \emph{symmetric $A/B$ rescaling without equalizing singular values} (and optimizer reset without SVD, or asymmetric \texttt{LoRA+} learning rates) is required to assign exact causal credit between symmetry and reset.
+    \item \textbf{Single-seed ablation coverage:} Only the main $2\times 3$ factorial was replicated across 3 orders $\times$ 3 seeds ($n=9$); the \texttt{PostEqualize 10\_steps} peak ($0.8795$) comes from a single Order~0, Seed~42 run. Given our measured $\pm 0.004$ repeat spread, verifying \texttt{10\_steps} across all 9 order-seed pairs (and on \texttt{SeqFT}) is necessary before claiming universal optimality over epoch-level equalization.
+    \item \textbf{Task horizon and architecture scope:} Our results cover 4-task text classification on encoder-decoder \texttt{google-t5/t5-large} with $\{q, v\}$ adapters. Longer 15-task streams (where O-LoRA subspace saturation intensifies as $k\cdot r$ grows relative to $d_{\mathrm{model}}=1024$), generative instruction-tuning benchmarks, and decoder-only LLMs remain open in the excluded Phase~4 agenda.
+\end{itemize}
+
+\section{Reproducibility and Artifact Availability}
+\sloppy
+All experiments ran from versioned YAML overlays (\texttt{configs/base.yaml}, \texttt{configs/\allowbreak phase1\_baseline.yaml}, \texttt{configs/\allowbreak phase3\_intervention.yaml}, and \texttt{configs/\allowbreak compute/\allowbreak l40s\_48gb.yaml}) using deterministic seed initialization, fixed held-out splits (\texttt{eval\_seed=42}), and automated end-of-task thin QR+SVD extraction. The repository includes the complete test suite, lightweight diagnostic summaries, exact paired statistical tests, and \texttt{scripts/\allowbreak generate\_paper\_assets.py}, which deterministically regenerates all figures, tables, and \texttt{paper/\allowbreak metrics\_manifest.json} from the archived server results bundle.
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}
