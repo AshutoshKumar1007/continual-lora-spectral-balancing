@@ -155,7 +155,7 @@ def _load_ab_matrices(run_dir: Path) -> dict[str, dict[str, dict]]:
 for phase, rd in run_specs:
     res = json.loads((rd / "final_results.json").read_text())
     method = res.get("method", "unknown")
-    if method in ("zeroshot", "oracle"):
+    if method == "zeroshot":
         continue
 
     run_name = res.get("run_name", rd.name)
@@ -215,7 +215,7 @@ for phase, rd in run_specs:
             if _layer_matches(lname, target_layers):
                 targ_delta.append(d_spec)
 
-            if phase in ("phase1", "phase3_main"):
+            if phase in ("phase1", "phase3_main", "ablation_frequency", "ablation_layers", "ablation_mechanism"):
                 l_bucket = layer_acc.setdefault(ckey, {}).setdefault(
                     lname, {"sci": [], "top1_energy": [], "effective_rank": [], "sir": [], "norm": [], "overlap_U": [], "overlap_V": []}
                 )
@@ -277,9 +277,9 @@ for phase, rd in run_specs:
             "targeted_effective_rank": _mean_key(targ_delta, "effective_rank"),
         })
 
-    # 2. Pairwise subspace overlap & forgetting
+    # 2. Pairwise subspace overlap & forgetting (CL methods only)
     acc = np.asarray(res["acc_matrix"], dtype=float)
-    if len(task_keys) == acc.shape[0]:
+    if method != "oracle" and len(task_keys) == acc.shape[0]:
         for rec in compute_pairwise_interference(acc):
             j, t = int(rec["victim_idx"]), int(rec["inflictor_idx"])
             tk_j, tk_t = task_keys[j], task_keys[t]
@@ -296,7 +296,7 @@ for phase, rd in run_specs:
                     pms_c.append(pm_c)
                     if lname in top5_vuln_layers:
                         pms_top5.append(pm_d)
-                    if phase in ("phase1", "phase3_main"):
+                    if phase in ("phase1", "phase3_main", "ablation_frequency", "ablation_layers", "ablation_mechanism"):
                         l_bucket = layer_acc.setdefault(ckey, {}).setdefault(
                             lname, {"sci": [], "top1_energy": [], "effective_rank": [], "sir": [], "norm": [], "overlap_U": [], "overlap_V": []}
                         )
@@ -434,6 +434,7 @@ for ckey, d in sv_profiles.items():
 # Cell-level statistical summary & correlations
 cell_summary = {}
 cells_order = [
+    "oracle_none",
     "seqft_none", "seqft_spectral_reg", "seqft_post_equalize",
     "olora_none", "olora_spectral_reg", "olora_post_equalize",
 ]
